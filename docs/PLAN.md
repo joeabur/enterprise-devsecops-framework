@@ -1,7 +1,7 @@
 # Plan — enterprise-devsecops-framework
 
-Status: **approved** (2026-12-29). M0, M1 (Prompt B) and M2 (Prompt C) complete and verified locally; next is Prompt D (proof branches and real CI runs).
-Last updated: 2026-12-30 (Prompt C verified locally; Prompt D pending).
+Status: **approved** (2026-12-29). M0–M3 (Prompts B–D) complete: local verification plus real GitHub Actions runs, GHCR pushes and Cosign keyless sign/verify; GitLab runner/signing remain `NOT_ASSESSED`.
+Last updated: 2026-12-30 (Prompt D proof branches and real CI evidence recorded).
 
 ## 1. Problem and goal
 
@@ -259,7 +259,7 @@ for the operator:
 
 - [x] README: problem, Mermaid architecture diagram, quick start, sample output
       (summary report), mocked vs real testing table, limitations.
-      (GitLab section follows in Prompt C; final polish in Prompt D.)
+      (Complete: reuse, GitLab section, exceptions, local runs, NOT_ASSESSED table and proof evidence.)
 - [x] `docs/THREAT_MODEL.md`: assets, trust boundaries, threats/abuse cases
       (leaked secrets in logs, compromised action/image, policy bypass,
       exception abuse/expiry, scanner crash false pass, unsigned image
@@ -279,7 +279,7 @@ for the operator:
       templates, how to add/expire exceptions, how to run locally, what was
       tested with mocks vs real GitHub CI/containers, and what was not run on a
       real GitLab runner. (README covers reuse, GitLab templates, exceptions,
-      local runs and the NOT_ASSESSED table; final proof evidence in Prompt D.)
+      local runs and the NOT_ASSESSED table; proof evidence in `docs/PROOF.md`.)
 
 ## 11. Milestones (to be updated after each build prompt)
 
@@ -310,9 +310,26 @@ for the operator:
       `opa test /policy` → 22/22; `check-pins` clean. GitLab pipeline run is
       **NOT_ASSESSED**: no GitLab runner/project was provided; signing on
       GitLab is documented as not wired (GitHub OIDC baseline).
-- [ ] **M3 — Prove it (Prompt D):** proof branches, push commands, real CI
+- [x] **M3 — Prove it (Prompt D):** proof branches, push commands, real CI
       expected/actual results in `docs/PROOF.md`, README/threat model final,
       full verification evidence and commit/push approval request.
+      Evidence (2026-12-30): public repo created under `joeabur` after explicit
+      approval; `main` `69a6322` clean run
+      [52703243265](https://github.com/joeabur/enterprise-devsecops-framework/actions/runs/52703243265)
+      all jobs success, gate PASS (exit 0), SBOM PASS, signature PASS verified;
+      `ci` run 52703243321 all jobs success. Four proof branches each change one
+      file and fail only at `security / gate` (exit 1), with report jobs still
+      succeeding: `proof/fake-secret` run 52704936419 (`secret` FAIL,
+      `private-key`); `proof/vulnerable-dependency` run 52704937062 (`sca` FAIL,
+      49 findings / 22 high+critical); `proof/public-storage` run 52704935769
+      (`iac` FAIL, 5 high AWS misconfigurations); `proof/unsigned-image` run
+      52704935799 (`signature_missing`, all scanner checks PASS). Full detail
+      and the Cosign container auth fix (commit `69a6322`, found by first run
+      52702611217) are in `docs/PROOF.md` and
+      `docs/runbooks/proof-branches.md`. Local final suite: 137 unit/demo tests,
+      13 integration tests, OPA 22/22, `check-pins`, ruff and mypy clean.
+      GitLab real runner/signing and branch protection remain **NOT_ASSESSED**
+      / not enabled.
 
 ## 12. Decisions approved 2026-12-29
 

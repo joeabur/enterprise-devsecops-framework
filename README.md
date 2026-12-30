@@ -7,12 +7,14 @@ single policy file; scanners only collect evidence. A Python gate normalises
 the evidence, an OPA policy makes the decision, and one Markdown/JSON summary
 is published as a CI artifact.
 
-> **Status:** Prompt B (reusable GitHub workflow, demo app, Python gate, OPA
-> policy, pin checker, tests) and Prompt C (equivalent GitLab CI templates,
-> local validation, self-contained gate image) are built and verified locally
-> with pinned containers. Prompt D runs the proof branches on real GitHub
-> Actions. Neither the GitHub workflows nor the GitLab templates have run on
-> hosted CI yet; see [What was verified](#what-was-verified).
+> **Status:** complete. Prompts B–D are built and verified: the reusable
+> GitHub workflow, demo app, Python gate, OPA policy, pin checker, tests,
+> equivalent GitLab CI templates, proof branches, and real GitHub-hosted
+> Actions runs (including GHCR pushes and Cosign keyless sign/verify). The
+> clean baseline passes; the four proof branches fail at the intended gate
+> check. Real results are in [`docs/PROOF.md`](docs/PROOF.md). The GitLab
+> templates are validated locally; a real GitLab runner and GitLab OIDC
+> signing remain **NOT_ASSESSED**; see [What was verified](#what-was-verified).
 
 ## Problem it solves
 
@@ -107,7 +109,9 @@ docs/PLAN.md  docs/THREAT_MODEL.md     # plan and threat model
 docs/PROOF.md  docs/runbooks/          # real CI evidence and proof runbook
 ```
 
-`docs/PROOF.md` records the real GitHub Actions run results from Prompt D.
+`docs/PROOF.md` records the real GitHub Actions run IDs, commits, job
+conclusions and gate summaries; the reproduction runbook is
+`docs/runbooks/proof-branches.md`.
 
 ## The one policy file
 
@@ -221,8 +225,10 @@ How the image jobs work:
   `ghcr.io/aquasecurity/trivy-db:2` because the default mirror can time out.
 - `sbom-sign` pulls/exports the same image, generates a CycloneDX SBOM with
   pinned Syft (`docker-archive:`), then signs keylessly with pinned Cosign
-  using GitHub OIDC (`ACTIONS_ID_TOKEN_REQUEST_URL/TOKEN`) and the mounted
-  Docker config for GHCR push rights.
+  using GitHub OIDC (`ACTIONS_ID_TOKEN_REQUEST_URL/TOKEN`). The Cosign image
+  runs as uid 65532 and does not read a config mounted at `/root/.docker`, so
+  signing passes `--registry-username` / `--registry-password` explicitly from
+  the masked job token.
 - `gate` downloads `scan-*` artifacts, runs the Python gate with pinned OPA and
   Cosign containers, uploads `reports/` and exits `0`/`1`/`2`.
 - `report` appends `security-summary.md` to the GitHub step summary.
@@ -414,7 +420,7 @@ the scanner's exit detail.
 
 | Area | How it was verified in this build |
 |---|---|
-| Gate logic, policy parsing, normalisers, pins checker, CLI, scanner wrappers | 134 unit/demo tests + OPA 22/22 tests (`tests/unit`, `examples/demo-app`) |
+| Gate logic, policy parsing, normalisers, pins checker, CLI, scanner wrappers, proof-branch generator | 137 unit/demo tests + OPA 22/22 tests (`tests/unit`, `examples/demo-app`) |
 | Real OPA decisions, thresholds, exceptions, expired exceptions, supply chain | `tests/integration/test_real_opa.py` using the pinned OPA container |
 | Real scanners on the demo app (Gitleaks, Semgrep, Trivy fs/config/image, Syft) + Dockerfile build + real OPA gate | `test_real_scanners_and_real_opa_end_to_end` (Docker required) |
 | Self-contained gate image (baked OPA/Cosign/Syft binaries, local OPA eval) | `test_gate_image_runs_self_contained_with_baked_binaries` (Docker required) |
@@ -422,9 +428,12 @@ the scanner's exit detail.
 | Terraform | `terraform init`/`plan` with pinned Terraform container and hashicorp/aws 6.75.0, mock credentials: plan 5 to add, no apply, no cloud calls |
 | Pin enforcement | `devsecops-gate check-pins` over workflows, Dockerfiles and `ci/tools.lock.yaml` |
 | Gate image | root `Dockerfile` built locally; runs as uid 10001 and prints `--help` |
-| GitHub-hosted Actions run | **NOT_ASSESSED** in this prompt — first real run happens in Prompt D |
-| Cosign keyless sign/verify on GHCR | **NOT_ASSESSED** in this prompt — first real run happens in Prompt D; local gate tests use a stub Cosign result |
+| Real GitHub Actions clean baseline (`main`) | [run 52703243265](https://github.com/joeabur/enterprise-devsecops-framework/actions/runs/52703243265): all jobs success, gate **PASS** (exit 0), `signature` PASS verified, `sbom` PASS |
+| Real GitHub Actions proof branches | `proof/fake-secret` → `secret` FAIL; `proof/vulnerable-dependency` → `sca` FAIL (49 findings, 22 high/critical); `proof/public-storage` → `iac` FAIL (5 high); `proof/unsigned-image` → `signature_missing`; all other jobs/report succeeded; details in [`docs/PROOF.md`](docs/PROOF.md) |
+| Cosign keyless sign/verify on GHCR | Real keyless signing on `main` and on the clean image checks of the proof branches; gate verification PASS with 1 payload. First run exposed a Cosign-container config-read failure, fixed in `69a6322` and re-run successfully |
+| Terraform config scan on proof branch | `proof/public-storage` run 52704935769: Trivy config HIGH violations AWS-0086/0087/0091/0092/0093; no apply, no cloud credentials |
 | GitLab runner pipeline | **NOT_ASSESSED** — templates and gate image validated locally; no GitLab runner/project was provided |
+| GitLab OIDC/Fulcio signing | **NOT_ASSESSED** — not wired; baseline signing is GitHub OIDC keyless |
 
 ## Limitations and security notes
 
@@ -448,9 +457,11 @@ the scanner's exit detail.
 - The integration test uses a persistent gitignored `.cache/trivy` database
   cache so local reruns do not re-download ~150 MB on every run; CI jobs start
   with a fresh cache.
-- Proof branches in Prompt D use only synthetic secrets and a real CVE
+- Proof branches use only a synthetic private-key pattern and a real CVE
   detected by the pinned Trivy DB on a branch-local dependency; no real
-  credentials, accounts or employer data are used.
+  credentials, accounts or employer data are used. See
+  [`docs/PROOF.md`](docs/PROOF.md) for actual CI results and remaining
+  `NOT_ASSESSED` items (GitLab runner, GitLab signing, branch protection).
 
 See `docs/THREAT_MODEL.md` for assets, trust boundaries, threats and residual
 risks, and `docs/PLAN.md` for the milestone plan. Report security issues per
