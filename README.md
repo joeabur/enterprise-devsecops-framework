@@ -93,6 +93,7 @@ src/devsecops_gate/
   pins.py           # action SHA / image digest enforcement
 scripts/run_scanner.py                 # records scanner exit code and output (GitHub)
 scripts/run_scanner.sh                 # POSIX equivalent for GitLab docker CLI jobs
+scripts/prove-branches.sh              # local-only proof branch generator (dry-run default)
 ci/tools.lock.yaml                     # pinned actions and image digests
 .github/workflows/security-reusable.yml  # workflow_call gate
 .github/workflows/demo.yml             # build + scan + sign demo app
@@ -103,9 +104,10 @@ policies/opa/                          # OPA policy and tests
 semgrep.yml                            # local Semgrep rules used by CI (no registry fetch)
 Dockerfile                             # gate image with baked OPA/Cosign/Syft, non-root
 docs/PLAN.md  docs/THREAT_MODEL.md     # plan and threat model
+docs/PROOF.md  docs/runbooks/          # real CI evidence and proof runbook
 ```
 
-`docs/PROOF.md` with real CI run evidence is added in Prompt D.
+`docs/PROOF.md` records the real GitHub Actions run results from Prompt D.
 
 ## The one policy file
 

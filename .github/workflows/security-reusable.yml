@@ -291,13 +291,19 @@ jobs:
         env:
           IMAGE_REF: ${{ inputs.image-ref }}
           IMAGE_DIGEST: ${{ inputs.image-digest }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
+          # The Cosign image runs as uid 65532 and reads /home/nonroot/.docker;
+          # pass the job token explicitly instead of mounting the runner's 0600
+          # Docker config at a path it cannot read.
           docker run --rm \
-            -v "$HOME/.docker/config.json:/root/.docker/config.json:ro" \
             -e ACTIONS_ID_TOKEN_REQUEST_URL \
             -e ACTIONS_ID_TOKEN_REQUEST_TOKEN \
-            "$COSIGN_IMAGE" sign --yes "$IMAGE_REF@$IMAGE_DIGEST"
+            "$COSIGN_IMAGE" sign --yes \
+              --registry-username "$GITHUB_ACTOR" \
+              --registry-password "$GITHUB_TOKEN" \
+              "$IMAGE_REF@$IMAGE_DIGEST"
       - name: Upload SBOM result
         if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
