@@ -93,4 +93,3 @@ gh api repos/joeabur/enterprise-devsecops-framework/rulesets/30873787
 
 Changing the ruleset itself is still a repository-admin capability; the gate
 cannot protect itself from an owner who edits both policy and protection.
-
