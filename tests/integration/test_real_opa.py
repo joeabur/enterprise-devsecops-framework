@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -484,3 +485,43 @@ def evaluation_summary(evaluation: Any) -> dict[str, Any]:
         "supply_chain": evaluation.supply_chain,
     }
     return summary
+
+
+def test_gate_image_runs_self_contained_with_baked_binaries(tmp_path: Path) -> None:
+    """The GitLab gate job builds this image and runs it with local OPA/Cosign."""
+    if shutil.which("docker") is None:
+        pytest.skip("docker is required for integration tests")
+    _, images = load_lock(ROOT / "ci" / "tools.lock.yaml")
+    tag = "devsecops-gate:integration"
+    built = _docker(["docker", "build", "-f", str(ROOT / "Dockerfile"), "-t", tag, str(ROOT)])
+    assert built.returncode == 0, built.stderr[-2000:]
+    with tempfile.TemporaryDirectory(dir=ROOT, prefix=".scan-") as local:
+        staged = stage(Path(local) / "scan-results")
+        run = _docker(
+            [
+                "docker",
+                "run",
+                "--rm",
+                "--user",
+                f"{os.getuid()}:{os.getgid()}",
+                "-v",
+                f"{ROOT}:/src",
+                "-w",
+                "/src",
+                tag,
+                "evaluate",
+                "--policy",
+                str((FIXTURE_POLICY / "no-signature.yaml").relative_to(ROOT)),
+                "--results-dir",
+                str(staged.relative_to(ROOT)),
+                "--output-dir",
+                f"{Path(local).name}/reports",
+                "--today",
+                "2026-12-29",
+            ]
+        )
+        assert run.returncode == 0, run.stdout + run.stderr
+        assert "decision=PASS exit_code=0" in run.stdout
+        report = Path(local) / "reports" / "security-summary.md"
+        assert "Overall decision: PASS" in report.read_text(encoding="utf-8")
+    assert "opa" in images and "cosign" in images and "syft" in images

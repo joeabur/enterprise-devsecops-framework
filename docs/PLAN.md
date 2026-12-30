@@ -1,7 +1,7 @@
 # Plan — enterprise-devsecops-framework
 
-Status: **approved** (2026-12-29). M0 complete; M1 (Prompt B) complete and verified locally; next is Prompt C (GitLab + policy).
-Last updated: 2026-12-30.
+Status: **approved** (2026-12-29). M0, M1 (Prompt B) and M2 (Prompt C) complete and verified locally; next is Prompt D (proof branches and real CI runs).
+Last updated: 2026-12-30 (Prompt C verified locally; Prompt D pending).
 
 ## 1. Problem and goal
 
@@ -275,11 +275,11 @@ for the operator:
       gate exit codes/fail-closed semantics, report content, pin checker,
       demo app tests; Terraform plan/scan is a `ci.yml` job + local evidence
       (no pytest fixture for `terraform plan`).
-- [ ] Docs: how to reuse the workflow from another repo, how to use the GitLab
+- [x] Docs: how to reuse the workflow from another repo, how to use the GitLab
       templates, how to add/expire exceptions, how to run locally, what was
       tested with mocks vs real GitHub CI/containers, and what was not run on a
-      real GitLab runner.
-      (GitHub/local/exception docs done in README; GitLab section pending Prompt C.)
+      real GitLab runner. (README covers reuse, GitLab templates, exceptions,
+      local runs and the NOT_ASSESSED table; final proof evidence in Prompt D.)
 
 ## 11. Milestones (to be updated after each build prompt)
 
@@ -295,9 +295,21 @@ for the operator:
       `init`/`plan` with hashicorp/aws 6.75.0 → 5 to add, 0 changed, no apply;
       root gate Dockerfile built, runs as uid 10001. Not yet run on
       GitHub-hosted Actions, GHCR or a GitLab runner (Prompt D / NOT_ASSESSED).
-- [ ] **M2 — GitLab and policy (Prompt C):** equivalent GitLab templates, OPA
+- [x] **M2 — GitLab and policy (Prompt C):** equivalent GitLab templates, OPA
       policy tests end-to-end, one summary report; mark GitLab runner execution
       as not run.
+      Evidence (2026-12-30): `ci/gitlab/security.gitlab-ci.yml` with hidden
+      `.security:secret|sast|sca|iac|container|sbom-sign|gate|report`, root
+      `.gitlab-ci.yml` include, POSIX `scripts/run_scanner.sh`; gate image
+      embeds pinned OPA/Cosign/Syft and runs via local binaries
+      (`--opa-bin`/`--cosign-bin` + env defaults). `ruff format --check`,
+      `ruff check`, `mypy` clean; `pytest tests/unit examples/demo-app -m
+      "not integration"` → 134 passed (incl. 6 GitLab template tests: YAML,
+      pins, `sh -n`, root wiring); `pytest tests/integration -m integration`
+      → 13 passed (incl. self-contained gate image PASS with baked OPA);
+      `opa test /policy` → 22/22; `check-pins` clean. GitLab pipeline run is
+      **NOT_ASSESSED**: no GitLab runner/project was provided; signing on
+      GitLab is documented as not wired (GitHub OIDC baseline).
 - [ ] **M3 — Prove it (Prompt D):** proof branches, push commands, real CI
       expected/actual results in `docs/PROOF.md`, README/threat model final,
       full verification evidence and commit/push approval request.

@@ -37,6 +37,10 @@ class GateOptions:
     today: dt.date | None = None
     timeout: int = 180
     runner: CommandRunner = field(default_factory=SubprocessRunner)
+    # Optional local binaries baked into the gate image (GitLab self-contained
+    # gate job); when unset the pinned OPA/Cosign containers are used.
+    opa_bin: Path | None = None
+    cosign_bin: Path | None = None
 
 
 def load_check(results_dir: Path, name: str) -> dict[str, Any]:
@@ -102,6 +106,7 @@ def _signature_input(options: GateOptions, policy_data: dict[str, Any]) -> dict[
             issuer=supply["allowed_issuer"],
             identity_regexp=supply["allowed_identity_regexp"],
             timeout=options.timeout,
+            cosign_bin=options.cosign_bin,
         )
     except Exception as exc:
         return {"status": "error", "detail": f"cosign invocation failed: {exc}"}
@@ -157,6 +162,7 @@ def evaluate_gate(options: GateOptions) -> Evaluation:
             policy_dir=options.opa_policy_dir,
             payload=payload,
             timeout=options.timeout,
+            opa_bin=options.opa_bin,
         )
     except GateError as exc:
         return Evaluation(

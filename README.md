@@ -8,10 +8,11 @@ the evidence, an OPA policy makes the decision, and one Markdown/JSON summary
 is published as a CI artifact.
 
 > **Status:** Prompt B (reusable GitHub workflow, demo app, Python gate, OPA
-> policy, pin checker, tests) is built and verified locally with pinned
-> containers. Prompt C adds the GitLab templates, Prompt D runs the proof
-> branches on real GitHub Actions. The GitHub workflows have not yet run on
-> GitHub-hosted runners; see [What was verified](#what-was-verified).
+> policy, pin checker, tests) and Prompt C (equivalent GitLab CI templates,
+> local validation, self-contained gate image) are built and verified locally
+> with pinned containers. Prompt D runs the proof branches on real GitHub
+> Actions. Neither the GitHub workflows nor the GitLab templates have run on
+> hosted CI yet; see [What was verified](#what-was-verified).
 
 ## Problem it solves
 
@@ -40,7 +41,7 @@ flowchart LR
   end
 
   subgraph "Pinned scanner jobs (GitHub Actions / GitLab CI)"
-    GL[Gitleaks<br/>secret] --> WRAP[run_scanner.py<br/>exit + stdout + stderr]
+    GL[Gitleaks<br/>secret] --> WRAP[run_scanner.py / .sh<br/>exit + stdout + stderr]
     SG[Semgrep<br/>SAST] --> WRAP
     TFS[Trivy fs<br/>SCA] --> WRAP
     TCF[Trivy config<br/>IaC] --> WRAP
@@ -80,6 +81,8 @@ malformed policy or OPA/Cosign outage is `ERROR`, never `PASS`.
 ```text
 policy/security-gates.yaml            # the one policy file
 policies/opa/gate.rego  gate_test.rego # enforcement + OPA unit tests
+.gitlab-ci.yml                        # GitLab demo pipeline including the template
+ci/gitlab/security.gitlab-ci.yml      # reusable hidden GitLab jobs (same policy/gate)
 src/devsecops_gate/
   cli.py            # evaluate, report, check-pins
   policy.py         # policy schema validation
@@ -88,7 +91,8 @@ src/devsecops_gate/
   gate.py           # orchestration, exit codes
   report.py         # Markdown + JSON summary
   pins.py           # action SHA / image digest enforcement
-scripts/run_scanner.py                 # records scanner exit code and output
+scripts/run_scanner.py                 # records scanner exit code and output (GitHub)
+scripts/run_scanner.sh                 # POSIX equivalent for GitLab docker CLI jobs
 ci/tools.lock.yaml                     # pinned actions and image digests
 .github/workflows/security-reusable.yml  # workflow_call gate
 .github/workflows/demo.yml             # build + scan + sign demo app
@@ -97,12 +101,11 @@ examples/demo-app/                     # stdlib Python 3.12 JSON service, tests,
 examples/terraform/                    # private-bucket baseline, plan only, no cloud credentials
 policies/opa/                          # OPA policy and tests
 semgrep.yml                            # local Semgrep rules used by CI (no registry fetch)
-Dockerfile                             # gate CLI image, non-root, digest-pinned bases
+Dockerfile                             # gate image with baked OPA/Cosign/Syft, non-root
 docs/PLAN.md  docs/THREAT_MODEL.md     # plan and threat model
 ```
 
-`ci/gitlab/` templates are added in Prompt C. `docs/PROOF.md` with real CI run
-evidence is added in Prompt D.
+`docs/PROOF.md` with real CI run evidence is added in Prompt D.
 
 ## The one policy file
 
@@ -222,8 +225,75 @@ How the image jobs work:
   Cosign containers, uploads `reports/` and exits `0`/`1`/`2`.
 - `report` appends `security-summary.md` to the GitHub step summary.
 
-For the GitLab equivalent, see Prompt C / the `ci/gitlab/` templates (not yet
-in this build).
+## Reusing the GitLab templates
+
+`ci/gitlab/security.gitlab-ci.yml` mirrors the GitHub workflow with hidden
+jobs `.security:secret`, `.security:sast`, `.security:sca`, `.security:iac`,
+`.security:container`, `.security:sbom-sign`, `.security:gate` and
+`.security:report`. It uses the same `policy/security-gates.yaml`, OPA Rego,
+normalisers, exit codes and `reports/security-summary.{json,md}` report.
+
+```yaml
+include:
+  - local: ci/gitlab/security.gitlab-ci.yml   # or project: '<group>/<repo>'
+stages: [security-scan, security-gate, security-report]
+
+variables:
+  SECURITY_WORKDIR: "examples/demo-app"
+  SECURITY_IAC_DIRECTORY: "examples"
+  SECURITY_POLICY_PATH: "policy/security-gates.yaml"
+  SECURITY_SEMGREP_CONFIG: "semgrep.yml"
+  SECURITY_IMAGE_REF: ""        # e.g. ghcr.io/owner/repo/demo-app
+  SECURITY_IMAGE_DIGEST: ""     # sha256:...
+  # Optional registry login for private images (use protected/masked CI vars):
+  # SECURITY_REGISTRY: "ghcr.io"
+  # SECURITY_REGISTRY_USER: "..."
+  # SECURITY_REGISTRY_PASSWORD: "..."
+
+security:secret:
+  extends: .security:secret
+# ... extend every hidden job used by your project
+```
+
+- Every hidden job sets a digest-pinned `image:` (the `docker:27-cli` image
+  from `ci/tools.lock.yaml`, with `entrypoint: [""]` so the shell script runs),
+  an explicit stage, `rules`, `allow_failure: false`, artifact paths/expiry and
+  no `|| true` or `continue-on-error`.
+- Scanner jobs run the same pinned Gitleaks, Semgrep, Trivy and Syft containers
+  as GitHub, mounted read-only where appropriate, via `scripts/run_scanner.sh`.
+  The wrapper records `<name>.exit/.stdout/.stderr` and exits 0 only so the
+  evidence is uploaded; the Python gate decides PASS/FAIL/ERROR.
+- The gate job builds the repository `Dockerfile` locally and runs
+  `devsecops-gate evaluate`. The image embeds the pinned OPA, Cosign and Syft
+  binaries and the CLI uses them directly (`DEVSECOPS_GATE_OPA_BIN`,
+  `DEVSECOPS_GATE_COSIGN_BIN`), so the gate itself needs no Docker socket.
+  `.security:gate` and `.security:report` use `when: always` so missing/failed
+  scanner jobs still produce a fail-closed report instead of being skipped.
+- Container/SBOM jobs run only when both `SECURITY_IMAGE_REF` and
+  `SECURITY_IMAGE_DIGEST` are set. On private GHCR images set
+  `SECURITY_REGISTRY_USER`/`SECURITY_REGISTRY_PASSWORD`.
+- **Signing on GitLab is `NOT_ASSESSED`.** The baseline signs keylessly with
+  GitHub OIDC and the shared policy trusts
+  `https://token.actions.githubusercontent.com`, so `.security:sbom-sign`
+  generates the SBOM but does not sign. Supplying an image signed by that
+  trusted identity lets the GitLab gate verify it with the same policy;
+  GitLab OIDC/Fulcio signing was not wired or tested here.
+- **Runner requirement:** a runner with Docker access (shell executor, or
+  Docker executor with `/var/run/docker.sock` and the build directory visible
+  at the same path to the host daemon). Docker-in-Docker shared SaaS runners
+  without a shared build path are not supported.
+- The repo's root `.gitlab-ci.yml` demonstrates the include with the demo app
+  paths. It has no GitLab image build/sign job, so without image variables the
+  container check is missing (`ERROR`) and signature is `NOT_ASSESSED`; the
+  gate exits 2 by design until an allowed signed image is supplied.
+
+**What was validated locally vs not:** the template YAML parses, all hidden
+jobs and pins are checked by `tests/unit/test_gitlab_templates.py`, every
+script block passes `sh -n`, and the gate image it builds passes
+`test_gate_image_runs_self_contained_with_baked_binaries` with real baked OPA.
+The GitLab pipeline itself has **not run on a real GitLab runner**
+(`NOT_ASSESSED`): no runner/project was created and `gitlab-runner` was not
+installed.
 
 ## Quick start (local)
 
@@ -236,7 +306,7 @@ uv sync --frozen
 uv run ruff format --check
 uv run ruff check
 uv run mypy
-uv run pytest tests/unit examples/demo-app -m "not integration"
+uv run pytest tests/unit examples/demo-app -m "not integration"  # includes GitLab template checks
 uv run pytest tests/integration -m integration     # Docker required
 uv run devsecops-gate check-pins
 docker run --rm -v "$PWD/policies/opa:/policy:ro" \
@@ -342,20 +412,25 @@ the scanner's exit detail.
 
 | Area | How it was verified in this build |
 |---|---|
-| Gate logic, policy parsing, normalisers, pins checker, CLI | 120 unit/demo tests + OPA 22/22 tests (`tests/unit`, `examples/demo-app`) |
+| Gate logic, policy parsing, normalisers, pins checker, CLI, scanner wrappers | 134 unit/demo tests + OPA 22/22 tests (`tests/unit`, `examples/demo-app`) |
 | Real OPA decisions, thresholds, exceptions, expired exceptions, supply chain | `tests/integration/test_real_opa.py` using the pinned OPA container |
 | Real scanners on the demo app (Gitleaks, Semgrep, Trivy fs/config/image, Syft) + Dockerfile build + real OPA gate | `test_real_scanners_and_real_opa_end_to_end` (Docker required) |
+| Self-contained gate image (baked OPA/Cosign/Syft binaries, local OPA eval) | `test_gate_image_runs_self_contained_with_baked_binaries` (Docker required) |
+| GitLab templates | YAML/schema/pin checks, `sh -n` on every script, root include wiring (`tests/unit/test_gitlab_templates.py`); **not run on a real GitLab runner** |
 | Terraform | `terraform init`/`plan` with pinned Terraform container and hashicorp/aws 6.75.0, mock credentials: plan 5 to add, no apply, no cloud calls |
 | Pin enforcement | `devsecops-gate check-pins` over workflows, Dockerfiles and `ci/tools.lock.yaml` |
 | Gate image | root `Dockerfile` built locally; runs as uid 10001 and prints `--help` |
 | GitHub-hosted Actions run | **NOT_ASSESSED** in this prompt — first real run happens in Prompt D |
 | Cosign keyless sign/verify on GHCR | **NOT_ASSESSED** in this prompt — first real run happens in Prompt D; local gate tests use a stub Cosign result |
-| GitLab runner pipeline | **NOT_ASSESSED** — templates arrive in Prompt C; no runner is installed |
+| GitLab runner pipeline | **NOT_ASSESSED** — templates and gate image validated locally; no GitLab runner/project was provided |
 
 ## Limitations and security notes
 
 - The gate enforces that scanners ran and produced well-formed output against
   one policy; it does not prove a scanner's rules are complete.
+- GitLab signing/verification against GitLab OIDC is not wired; see the GitLab
+  section. GitLab runner compatibility (Docker access, shared build path) is
+  documented but untested on a real runner.
 - The Cosign policy allows any workflow under the repository by regexp;
   narrow `allowed_identity_regexp` to specific workflow files for production.
 - `gate` intentionally downloads scanner artifacts with

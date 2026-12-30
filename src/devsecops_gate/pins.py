@@ -149,6 +149,15 @@ def _check_gitlab(path: Path, root: Path, locked_images: set[str]) -> list[str]:
                         ref = value.get("name") if isinstance(value.get("name"), str) else None
                     if ref is not None:
                         _check_image_ref(ref, f"{where}:{scope}", locked_images, violations)
+                elif key == "variables" and isinstance(value, dict):
+                    for env_key, env_value in value.items():
+                        if str(env_key).endswith("_IMAGE") and isinstance(env_value, str):
+                            _check_image_ref(
+                                env_value,
+                                f"{where}:{scope}.{env_key}",
+                                locked_images,
+                                violations,
+                            )
                 elif isinstance(value, (dict, list)):
                     walk(value, f"{scope}.{key}" if scope else str(key))
         elif isinstance(node, list):

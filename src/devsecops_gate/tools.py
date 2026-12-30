@@ -55,25 +55,44 @@ def run_opa(
     policy_dir: Path,
     payload: dict[str, Any],
     timeout: int = 120,
+    opa_bin: Path | None = None,
 ) -> dict[str, Any]:
-    """Evaluate ``data.devsecops.gate.decision`` with the pinned OPA container."""
+    """Evaluate ``data.devsecops.gate.decision`` with OPA.
+
+    By default OPA runs in the digest-pinned container (GitHub-hosted runners
+    provide Docker). When ``opa_bin`` is set, the OPA binary baked into the gate
+    image is executed directly; this is how the GitLab gate job runs without a
+    Docker socket.
+    """
     mounted = policy_dir.resolve()
-    argv = [
-        "docker",
-        "run",
-        "--rm",
-        "-i",
-        "-v",
-        f"{mounted}:/policy:ro",
-        opa_image,
-        "eval",
-        "-I",
-        "--format",
-        "json",
-        "--data",
-        "/policy/gate.rego",
-        "data.devsecops.gate.decision",
-    ]
+    if opa_bin is not None:
+        argv = [
+            str(opa_bin),
+            "eval",
+            "-I",
+            "--format",
+            "json",
+            "--data",
+            str((mounted / "gate.rego").resolve()),
+            "data.devsecops.gate.decision",
+        ]
+    else:
+        argv = [
+            "docker",
+            "run",
+            "--rm",
+            "-i",
+            "-v",
+            f"{mounted}:/policy:ro",
+            opa_image,
+            "eval",
+            "-I",
+            "--format",
+            "json",
+            "--data",
+            "/policy/gate.rego",
+            "data.devsecops.gate.decision",
+        ]
     result = runner.run(argv, input_text=json.dumps(payload), timeout=timeout)
     if result.returncode != 0:
         raise GateError(f"opa evaluation failed (exit {result.returncode}): {_tail(result.stderr)}")
@@ -100,20 +119,32 @@ def verify_image(
     issuer: str,
     identity_regexp: str,
     timeout: int = 180,
+    cosign_bin: Path | None = None,
 ) -> dict[str, str]:
     """Verify a keyless Cosign signature and classify the outcome."""
-    argv = [
-        "docker",
-        "run",
-        "--rm",
-        cosign_image,
-        "verify",
-        image,
-        "--certificate-oidc-issuer",
-        issuer,
-        "--certificate-identity-regexp",
-        identity_regexp,
-    ]
+    if cosign_bin is not None:
+        argv = [
+            str(cosign_bin),
+            "verify",
+            image,
+            "--certificate-oidc-issuer",
+            issuer,
+            "--certificate-identity-regexp",
+            identity_regexp,
+        ]
+    else:
+        argv = [
+            "docker",
+            "run",
+            "--rm",
+            cosign_image,
+            "verify",
+            image,
+            "--certificate-oidc-issuer",
+            issuer,
+            "--certificate-identity-regexp",
+            identity_regexp,
+        ]
     result = runner.run(argv, timeout=timeout)
     if result.returncode == 0:
         try:

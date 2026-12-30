@@ -97,3 +97,57 @@ def test_usage_errors_write_nothing(tmp_path: Path) -> None:
     )
     assert _run("--name", "sast", "--output-dir", str(out), "--").returncode == 2
     assert not out.exists() or not any(out.iterdir())
+
+
+SH_WRAPPER = ROOT / "scripts" / "run_scanner.sh"
+
+
+def _run_sh(*args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["sh", str(SH_WRAPPER), *args],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+
+
+def test_shell_wrapper_records_success_and_streams(tmp_path: Path) -> None:
+    out = tmp_path / "results"
+    completed = _run_sh(
+        "secret",
+        str(out),
+        "--",
+        "sh",
+        "-c",
+        "printf ok; printf warn >&2",
+    )
+    assert completed.returncode == 0
+    assert (out / "secret.exit").read_text(encoding="utf-8") == "0\n"
+    assert (out / "secret.stdout").read_text(encoding="utf-8") == "ok"
+    assert (out / "secret.stderr").read_text(encoding="utf-8") == "warn"
+    assert "scanner=secret exit_code=0" in completed.stdout
+
+
+def test_shell_wrapper_records_crash_and_exits_zero(tmp_path: Path) -> None:
+    out = tmp_path / "results"
+    completed = _run_sh("sca", str(out), "--", "sh", "-c", "printf boom >&2; exit 7")
+    assert completed.returncode == 0
+    assert (out / "sca.exit").read_text(encoding="utf-8") == "7\n"
+    assert (out / "sca.stderr").read_text(encoding="utf-8") == "boom"
+
+
+def test_shell_wrapper_records_missing_command_as_127(tmp_path: Path) -> None:
+    out = tmp_path / "results"
+    completed = _run_sh("sast", str(out), "--", "definitely-not-a-real-command-xyz")
+    assert completed.returncode == 0
+    assert (out / "sast.exit").read_text(encoding="utf-8") == "127\n"
+    assert "not found" in (out / "sast.stderr").read_text(encoding="utf-8")
+
+
+def test_shell_wrapper_usage_errors_write_nothing(tmp_path: Path) -> None:
+    out = tmp_path / "results"
+    assert _run_sh("sast", str(out)).returncode == 2
+    assert _run_sh("../escape", str(out), "--", "true").returncode == 2
+    assert _run_sh("sast", str(out), "true").returncode == 2
+    assert not out.exists() or not any(out.iterdir())

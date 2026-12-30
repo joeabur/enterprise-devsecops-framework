@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import json
+import os
 import sys
 from pathlib import Path
 from typing import Any
@@ -25,6 +26,11 @@ COSIGN_IMAGE = (
 )
 
 
+def _env_path(name: str) -> Path | None:
+    value = os.environ.get(name)
+    return Path(value) if value else None
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="devsecops-gate")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -36,6 +42,18 @@ def _parser() -> argparse.ArgumentParser:
     evaluate.add_argument("--opa-policy-dir", type=Path, default=Path("policies/opa"))
     evaluate.add_argument("--opa-image", default=OPA_IMAGE)
     evaluate.add_argument("--cosign-image", default=COSIGN_IMAGE)
+    evaluate.add_argument(
+        "--opa-bin",
+        type=Path,
+        default=_env_path("DEVSECOPS_GATE_OPA_BIN"),
+        help="Run this local OPA binary instead of the pinned OPA container",
+    )
+    evaluate.add_argument(
+        "--cosign-bin",
+        type=Path,
+        default=_env_path("DEVSECOPS_GATE_COSIGN_BIN"),
+        help="Run this local Cosign binary instead of the pinned Cosign container",
+    )
     evaluate.add_argument("--image-ref")
     evaluate.add_argument("--image-digest")
     evaluate.add_argument("--today", type=_parse_date)
@@ -69,6 +87,8 @@ def _cmd_evaluate(args: argparse.Namespace) -> int:
         image_digest=args.image_digest,
         today=args.today,
         timeout=args.timeout,
+        opa_bin=args.opa_bin,
+        cosign_bin=args.cosign_bin,
     )
     evaluation = evaluate_gate(options)
     json_path, md_path = write_summary(evaluation, args.output_dir)

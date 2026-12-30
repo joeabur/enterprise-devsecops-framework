@@ -161,6 +161,19 @@ def test_unpinned_gitlab_image_fails(tmp_path: Path) -> None:
     assert any("GitLab" not in item and "image" in item for item in violations)
 
 
+def test_gitlab_variables_image_digest_is_checked(tmp_path: Path) -> None:
+    actions, images = _refs()
+    good = f"variables:\n  TRIVY_IMAGE: {images['trivy']}\n"
+    root = _repo(tmp_path / "good", workflow=_passing_workflow(actions, images), gitlab=good)
+    assert check_pins(root, root / "ci" / "tools.lock.yaml") == []
+    bad = "variables:\n  TRIVY_IMAGE: aquasec/trivy:0.77.0\n"
+    root = _repo(tmp_path / "bad", workflow=_passing_workflow(actions, images), gitlab=bad)
+    violations = check_pins(root, root / "ci" / "tools.lock.yaml")
+    assert any(
+        "TRIVY_IMAGE" in item and "not pinned to a sha256 digest" in item for item in violations
+    )
+
+
 def test_unpinned_and_unknown_dockerfile_from_fail(tmp_path: Path) -> None:
     root = _repo(
         tmp_path,
