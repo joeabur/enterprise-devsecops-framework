@@ -1,7 +1,7 @@
 # Plan — enterprise-devsecops-framework
 
-Status: **approved** (2026-12-29). M0–M3 (Prompts B–D) complete: local verification plus real GitHub Actions runs, GHCR pushes and Cosign keyless sign/verify; GitLab runner/signing remain `NOT_ASSESSED`.
-Last updated: 2026-12-30 (Prompt D proof branches and real CI evidence recorded).
+Status: **approved** (2026-12-29). M0–M3 (Prompts B–D) complete: local verification plus real GitHub Actions runs, GHCR pushes and Cosign keyless sign/verify; `main` protected by the `protect-main` ruleset. GitLab runner/signing remain `NOT_ASSESSED`.
+Last updated: 2026-12-30 (main branch ruleset enabled and documented).
 
 ## 1. Problem and goal
 
@@ -252,8 +252,12 @@ for the operator:
 - For each real run, `docs/PROOF.md` records expected vs actual job conclusion,
   run URL/ID, gate summary (check status, rule id, exit code), and the commit
   SHA. A clean `main` run is recorded too, showing all checks PASS.
-- Optionally configure a GitHub ruleset/branch protection requiring the gate;
-  this is a remote admin change and will be proposed separately, not assumed.
+- Branch protection: after explicit approval, `main` was protected with the
+  `protect-main` repository ruleset (ID `30873787`; definition in
+  `docs/runbooks/main-ruleset.json`): PR required, strict up-to-date
+  `security / gate`, `quality`, `pins`, `opa`, `integration` and
+  `terraform-plan` checks, no bypass actors, deletion and non-fast-forward
+  blocked. This was a separate remote admin change with its own confirmation.
 
 ## 10. Repo requirements checklist
 
@@ -328,8 +332,12 @@ for the operator:
       52702611217) are in `docs/PROOF.md` and
       `docs/runbooks/proof-branches.md`. Local final suite: 137 unit/demo tests,
       13 integration tests, OPA 22/22, `check-pins`, ruff and mypy clean.
-      GitLab real runner/signing and branch protection remain **NOT_ASSESSED**
-      / not enabled.
+      GitLab real runner/signing remain **NOT_ASSESSED**. After explicit
+      approval, `main` is protected by ruleset `protect-main` (ID `30873787`,
+      `docs/runbooks/main-ruleset.json`): PR required, strict required checks
+      `security / gate`, `quality`, `pins`, `opa`, `integration`,
+      `terraform-plan`, no bypass actors, deletion/non-fast-forward blocked;
+      direct pushes to `main` are rejected.
 
 ## 12. Decisions approved 2026-12-29
 

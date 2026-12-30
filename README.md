@@ -12,9 +12,11 @@ is published as a CI artifact.
 > equivalent GitLab CI templates, proof branches, and real GitHub-hosted
 > Actions runs (including GHCR pushes and Cosign keyless sign/verify). The
 > clean baseline passes; the four proof branches fail at the intended gate
-> check. Real results are in [`docs/PROOF.md`](docs/PROOF.md). The GitLab
-> templates are validated locally; a real GitLab runner and GitLab OIDC
-> signing remain **NOT_ASSESSED**; see [What was verified](#what-was-verified).
+> check. Real results are in [`docs/PROOF.md`](docs/PROOF.md). `main` is
+> protected by the `protect-main` ruleset: changes require a PR and passing
+> `security / gate` plus repo CI checks. The GitLab templates are validated
+> locally; a real GitLab runner and GitLab OIDC signing remain
+> **NOT_ASSESSED**; see [What was verified](#what-was-verified).
 
 ## Problem it solves
 
@@ -431,6 +433,7 @@ the scanner's exit detail.
 | Real GitHub Actions clean baseline (`main`) | [run 52703243265](https://github.com/joeabur/enterprise-devsecops-framework/actions/runs/52703243265): all jobs success, gate **PASS** (exit 0), `signature` PASS verified, `sbom` PASS |
 | Real GitHub Actions proof branches | `proof/fake-secret` → `secret` FAIL; `proof/vulnerable-dependency` → `sca` FAIL (49 findings, 22 high/critical); `proof/public-storage` → `iac` FAIL (5 high); `proof/unsigned-image` → `signature_missing`; all other jobs/report succeeded; details in [`docs/PROOF.md`](docs/PROOF.md) |
 | Cosign keyless sign/verify on GHCR | Real keyless signing on `main` and on the clean image checks of the proof branches; gate verification PASS with 1 payload. First run exposed a Cosign-container config-read failure, fixed in `69a6322` and re-run successfully |
+| Main branch ruleset | `protect-main` (ID `30873787`, [`docs/runbooks/main-ruleset.json`](docs/runbooks/main-ruleset.json)): PR required with strict up-to-date `security / gate`, `quality`, `pins`, `opa`, `integration` and `terraform-plan` checks, no bypass actors, deletion/force-push blocked; direct pushes to `main` are rejected |
 | Terraform config scan on proof branch | `proof/public-storage` run 52704935769: Trivy config HIGH violations AWS-0086/0087/0091/0092/0093; no apply, no cloud credentials |
 | GitLab runner pipeline | **NOT_ASSESSED** — templates and gate image validated locally; no GitLab runner/project was provided |
 | GitLab OIDC/Fulcio signing | **NOT_ASSESSED** — not wired; baseline signing is GitHub OIDC keyless |
@@ -461,7 +464,9 @@ the scanner's exit detail.
   detected by the pinned Trivy DB on a branch-local dependency; no real
   credentials, accounts or employer data are used. See
   [`docs/PROOF.md`](docs/PROOF.md) for actual CI results and remaining
-  `NOT_ASSESSED` items (GitLab runner, GitLab signing, branch protection).
+  `NOT_ASSESSED` items (GitLab runner, GitLab OIDC signing). A repository owner
+  can still change the ruleset itself; the gate cannot protect itself from an
+  owner who edits policy and branch protection together.
 
 See `docs/THREAT_MODEL.md` for assets, trust boundaries, threats and residual
 risks, and `docs/PLAN.md` for the milestone plan. Report security issues per
