@@ -62,5 +62,5 @@ jobs:
       semgrep-config: semgrep.yml
       image-ref: ${{ needs.build.outputs.image-ref }}
       image-digest: ${{ needs.build.outputs.image-digest }}
-      sign: true
+      sign: false
       report-artifact-name: security-summary
