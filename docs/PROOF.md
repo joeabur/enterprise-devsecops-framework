@@ -106,6 +106,27 @@ explicitly with `--registry-username` / `--registry-password` (from masked
 above (`52703243265`) then signed and verified successfully and produced
 `signature: PASS verified`.
 
+## Main branch ruleset
+
+On 2026-12-30, after explicit approval, `main` was protected with the
+repository ruleset `protect-main` (ID `30873787`), enforcement `active`, no
+bypass actors, and target `~DEFAULT_BRANCH`. Its reproducible definition is
+[`docs/runbooks/main-ruleset.json`](runbooks/main-ruleset.json).
+
+- Requires a pull request (0 required approvals so the owner can self-merge
+  once checks pass) and successful `security / gate`, `quality`, `pins`,
+  `opa`, `integration`, and `terraform-plan` checks, with strict up-to-date
+  checks.
+- Blocks branch deletion and force pushes/non-fast-forward updates.
+- Direct pushes to `main` are rejected; future changes, including policy and
+  workflow changes, must go through a PR whose required checks pass.
+- This documentation/ruleset change itself is merged through that PR flow,
+  exercising the required checks.
+
+Changing the ruleset itself remains a repository-admin capability; the gate
+cannot protect itself from an owner who edits the policy and the ruleset
+together.
+
 ## Not assessed in this proof
 
 - **GitLab runner execution** — the GitLab templates and self-contained gate
@@ -113,10 +134,8 @@ above (`52703243265`) then signed and verified successfully and produced
   real GitLab pipeline remains `NOT_ASSESSED`.
 - **GitLab OIDC/Fulcio signing** — not wired; documented as `NOT_ASSESSED` in
   the README.
-- **Branch protection/ruleset requiring the gate** — proposed but not enabled;
-  enabling it is a repository-admin change that was not requested.
-- **Pull-request event runs** — proof evidence is from branch pushes. Fork PRs
-  do not get `packages: write`, so their image build fails rather than being
-  silently skipped (documented in README limitations).
+- **Pull-request event runs from forks** — proof evidence is from branch
+  pushes; fork PRs do not get `packages: write`, so their image build fails
+  rather than being silently skipped (documented in README limitations).
 
 The reproduction steps are in [`docs/runbooks/proof-branches.md`](runbooks/proof-branches.md).

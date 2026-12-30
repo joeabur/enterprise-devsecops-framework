@@ -65,10 +65,31 @@ git branch -D proof/fake-secret proof/vulnerable-dependency proof/public-storage
 # git push origin --delete proof/fake-secret proof/vulnerable-dependency proof/public-storage proof/unsigned-image
 ```
 
-## 5. Branch protection (not enabled by this runbook)
+## 5. Branch protection (enabled)
 
-Requiring the gate on `main` is a repository-admin change and is proposed
-separately, not assumed. If approved, configure a ruleset/branch protection
-requiring the reusable workflow's gate check and review of `policy/`,
-`policies/`, `.github/` and `ci/`. Without it, a user with write access can
-change the policy and workflows in the same pull request.
+`main` is protected by the repository ruleset `protect-main` (ID `30873787`),
+enabled on 2026-12-30 after explicit approval. Its definition is
+[`docs/runbooks/main-ruleset.json`](main-ruleset.json).
+
+- **Requires a pull request** before merging into `main` (0 required
+  approvals, so the solo owner can merge their own PR once checks pass;
+  `dismiss_stale_reviews_on_push` is on and no bypass actors are configured).
+- **Required checks:** `security / gate`, `quality`, `pins`, `opa`,
+  `integration`, and `terraform-plan`, with strict up-to-date checks required.
+- **Blocks** branch deletion and non-fast-forward/force pushes.
+- Applies to the default branch (`~DEFAULT_BRANCH`), which is `main`.
+
+Future changes to `main`, including policy or workflow changes, must go
+through a pull request whose required checks pass. Direct pushes to `main`
+are rejected by GitHub. The ruleset JSON can be inspected or updated by a
+repository admin:
+
+```bash
+gh api repos/joeabur/enterprise-devsecops-framework/rulesets/30873787
+# Updating the ruleset is an admin action; apply only deliberately:
+# gh api --method PUT repos/joeabur/enterprise-devsecops-framework/rulesets/30873787 \
+#   --input docs/runbooks/main-ruleset.json
+```
+
+Changing the ruleset itself is still a repository-admin capability; the gate
+cannot protect itself from an owner who edits both policy and protection.
