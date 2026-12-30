@@ -1,0 +1,16 @@
+rules:
+  - id: demo.no-shell-true
+    languages:
+      - python
+    severity: ERROR
+    message: Do not call subprocess with shell=True; pass an argument list instead.
+    pattern: subprocess.$FUNC(..., shell=True, ...)
+
+  - id: demo.no-eval-exec
+    languages:
+      - python
+    severity: ERROR
+    message: Avoid eval/exec on dynamic input.
+    pattern-either:
+      - pattern: eval(...)
+      - pattern: exec(...)

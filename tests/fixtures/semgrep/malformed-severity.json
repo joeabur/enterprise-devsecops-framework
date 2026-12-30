@@ -1,0 +1,17 @@
+{
+  "results": [
+    {
+      "check_id": "demo.odd",
+      "path": "examples/demo-app/app.py",
+      "start": {
+        "line": 4,
+        "col": 1
+      },
+      "extra": {
+        "severity": "BLOCKER",
+        "message": "test message"
+      }
+    }
+  ],
+  "errors": []
+}

@@ -1,0 +1,20 @@
+{
+  "SchemaVersion": 2,
+  "Results": [
+    {
+      "Target": "lock.txt",
+      "Vulnerabilities": [
+        {
+          "VulnerabilityID": "CVE-X",
+          "Severity": "SEVERE"
+        }
+      ],
+      "Misconfigurations": [
+        {
+          "ID": "AWS-X",
+          "Severity": "SEVERE"
+        }
+      ]
+    }
+  ]
+}

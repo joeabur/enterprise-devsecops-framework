@@ -1,0 +1,28 @@
+# Python / tooling
+.venv/
+__pycache__/
+*.py[cod]
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+dist/
+build/
+
+# Local scan/gate outputs and caches (never commit scanner artifacts)
+scan-results*/
+reports/
+.cache/
+.scan-*/
+*.log
+
+# Terraform local state (plan only, never commit state or providers)
+.terraform/
+*.tfstate
+*.tfstate.*
+.terraform.lock.hcl
+crash.log
+
+# Editors / OS
+.DS_Store
+.env

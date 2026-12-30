@@ -1,0 +1,10 @@
+[
+  {
+    "RuleID": "private-key",
+    "File": "examples/demo-app/key.pem",
+    "StartLine": 1,
+    "Description": "Identified a Private Key",
+    "Secret": "SHOULD_NEVER_APPEAR_IN_FINDINGS",
+    "Match": "-----BEGIN RSA PRIVATE KEY----- SHOULD_NEVER_APPEAR_IN_FINDINGS"
+  }
+]

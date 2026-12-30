@@ -1,0 +1,19 @@
+{
+  "SchemaVersion": 2,
+  "ArtifactType": "container_image",
+  "Results": [
+    {
+      "Target": "python:3.12-slim (debian 13.1)",
+      "Class": "os-pkgs",
+      "Vulnerabilities": [
+        {
+          "VulnerabilityID": "CVE-2026-0002",
+          "PkgName": "libdemo",
+          "InstalledVersion": "1.2",
+          "Severity": "CRITICAL",
+          "Title": "Synthetic critical test advisory"
+        }
+      ]
+    }
+  ]
+}

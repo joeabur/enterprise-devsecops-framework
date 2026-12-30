@@ -1,0 +1,380 @@
+name: security-gate-reusable
+
+on:
+  workflow_call:
+    inputs:
+      working-directory:
+        description: Repository-relative directory scanned for secrets, SAST and SCA
+        required: false
+        type: string
+        default: "."
+      iac-directory:
+        description: Repository-relative directory scanned by Trivy config (defaults to working-directory)
+        required: false
+        type: string
+        default: ""
+      policy-path:
+        description: Repository-relative path to the single policy file
+        required: false
+        type: string
+        default: "policy/security-gates.yaml"
+      semgrep-config:
+        description: Repository-relative path to the Semgrep rules file
+        required: false
+        type: string
+        default: "semgrep.yml"
+      image-ref:
+        description: Full image reference without digest, for example ghcr.io/owner/repo/app
+        required: false
+        type: string
+        default: ""
+      image-digest:
+        description: Image digest (sha256 followed by 64 hex characters)
+        required: false
+        type: string
+        default: ""
+      sign:
+        description: Sign the image keylessly with Cosign using GitHub OIDC
+        required: false
+        type: boolean
+        default: false
+      report-artifact-name:
+        description: Artifact name for the Markdown and JSON summary report
+        required: false
+        type: string
+        default: "security-summary"
+
+# Default deny; each job grants only what it needs.
+permissions: {}
+
+env:
+  GITLEAKS_IMAGE: ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
+  SEMGREP_IMAGE: semgrep/semgrep:1.190.0@sha256:7addb2e70ff1a67e571b3b5ace219c6148b3cb0ba533008a6e1cf5d6ef164402
+  TRIVY_IMAGE: aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
+  SYFT_IMAGE: anchore/syft:v1.58.0@sha256:1be4f32a53fdf0e20751603b88a26853044648089a017cc5cad7f5778a9fda03
+  COSIGN_IMAGE: ghcr.io/sigstore/cosign/cosign:v3.1.7@sha256:14c59b6bf8c81a92558aef3628978860e0ca4997797cff8d1bb363d61266134d
+  OPA_IMAGE: openpolicyagent/opa:1.23.3@sha256:012b67c82077e3cefb3e461a619d76f02edc1ecac8bb6c5eb1488946ecf92b74
+
+jobs:
+  secret:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Run Gitleaks in a pinned container
+        env:
+          WORKDIR: ${{ inputs.working-directory }}
+        run: |
+          set -euo pipefail
+          mkdir -p scan-results
+          python3 scripts/run_scanner.py --name secret --output-dir scan-results --timeout 600 -- \
+            docker run --rm \
+              -v "$GITHUB_WORKSPACE:/src:ro" \
+              -v "$GITHUB_WORKSPACE/scan-results:/out" \
+              -w /src \
+              "$GITLEAKS_IMAGE" dir "$WORKDIR" \
+                --report-format json \
+                --report-path /out/secret.json \
+                --exit-code 1 \
+                --no-banner \
+                --redact \
+                --max-target-megabytes 10
+      - name: Upload secret scanner result
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: scan-secret
+          path: scan-results/
+          if-no-files-found: error
+          retention-days: 7
+
+  sast:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Run Semgrep in a pinned container
+        env:
+          WORKDIR: ${{ inputs.working-directory }}
+          SEMGREP_CONFIG: ${{ inputs.semgrep-config }}
+        run: |
+          set -euo pipefail
+          mkdir -p scan-results
+          python3 scripts/run_scanner.py --name sast --output-dir scan-results --timeout 900 -- \
+            docker run --rm \
+              -v "$GITHUB_WORKSPACE:/src:ro" \
+              -v "$GITHUB_WORKSPACE/scan-results:/out" \
+              -w /src \
+              "$SEMGREP_IMAGE" semgrep scan \
+                --config "$SEMGREP_CONFIG" \
+                --json \
+                --output /out/sast.json \
+                --metrics=off \
+                --disable-version-check \
+                --error \
+                "$WORKDIR"
+      - name: Upload SAST scanner result
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: scan-sast
+          path: scan-results/
+          if-no-files-found: error
+          retention-days: 7
+
+  sca:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Run Trivy filesystem scan in a pinned container
+        env:
+          WORKDIR: ${{ inputs.working-directory }}
+        run: |
+          set -euo pipefail
+          mkdir -p scan-results
+          python3 scripts/run_scanner.py --name sca --output-dir scan-results --timeout 900 -- \
+            docker run --rm \
+              -v "$GITHUB_WORKSPACE:/src:ro" \
+              -v "$GITHUB_WORKSPACE/scan-results:/out" \
+              -w /src \
+              "$TRIVY_IMAGE" fs \
+                --scanners vuln \
+                --db-repository ghcr.io/aquasecurity/trivy-db:2 \
+                --format json \
+                --output /out/sca.json \
+                --exit-code 0 \
+                --quiet \
+                "$WORKDIR"
+      - name: Upload SCA scanner result
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: scan-sca
+          path: scan-results/
+          if-no-files-found: error
+          retention-days: 7
+
+  iac:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Run Trivy config scan in a pinned container
+        env:
+          WORKDIR: ${{ inputs.working-directory }}
+          IAC_DIRECTORY: ${{ inputs.iac-directory }}
+        run: |
+          set -euo pipefail
+          IAC_DIR="${IAC_DIRECTORY:-$WORKDIR}"
+          mkdir -p scan-results
+          python3 scripts/run_scanner.py --name iac --output-dir scan-results --timeout 900 -- \
+            docker run --rm \
+              -v "$GITHUB_WORKSPACE:/src:ro" \
+              -v "$GITHUB_WORKSPACE/scan-results:/out" \
+              -w /src \
+              "$TRIVY_IMAGE" config \
+                --format json \
+                --output /out/iac.json \
+                --exit-code 0 \
+                --quiet \
+                "$IAC_DIR"
+      - name: Upload IaC scanner result
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: scan-iac
+          path: scan-results/
+          if-no-files-found: error
+          retention-days: 7
+
+  container:
+    if: ${{ inputs.image-ref != '' && inputs.image-digest != '' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Pull the image with the job token and export it
+        env:
+          IMAGE_REF: ${{ inputs.image-ref }}
+          IMAGE_DIGEST: ${{ inputs.image-digest }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [[ "$IMAGE_REF" == ghcr.io/* ]]; then
+            printf '%s' "$GITHUB_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          fi
+          mkdir -p image-archive scan-results
+          docker pull "$IMAGE_REF@$IMAGE_DIGEST"
+          docker save -o image-archive/image.tar "$IMAGE_REF@$IMAGE_DIGEST"
+      - name: Run Trivy image scan in a pinned container
+        run: |
+          set -euo pipefail
+          python3 scripts/run_scanner.py --name container --output-dir scan-results --timeout 900 -- \
+            docker run --rm \
+              -v "$GITHUB_WORKSPACE/image-archive:/in:ro" \
+              -v "$GITHUB_WORKSPACE/scan-results:/out" \
+              "$TRIVY_IMAGE" image \
+                --input /in/image.tar \
+                --db-repository ghcr.io/aquasecurity/trivy-db:2 \
+                --format json \
+                --output /out/container.json \
+                --exit-code 0 \
+                --quiet
+      - name: Upload container scanner result
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: scan-container
+          path: scan-results/
+          if-no-files-found: error
+          retention-days: 7
+
+  sbom-sign:
+    if: ${{ inputs.image-ref != '' && inputs.image-digest != '' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Pull the image and export it for Syft
+        env:
+          IMAGE_REF: ${{ inputs.image-ref }}
+          IMAGE_DIGEST: ${{ inputs.image-digest }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [[ "$IMAGE_REF" == ghcr.io/* ]]; then
+            printf '%s' "$GITHUB_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          fi
+          mkdir -p image-archive scan-results
+          docker pull "$IMAGE_REF@$IMAGE_DIGEST"
+          docker save -o image-archive/image.tar "$IMAGE_REF@$IMAGE_DIGEST"
+      - name: Generate CycloneDX SBOM with pinned Syft
+        run: |
+          set -euo pipefail
+          python3 scripts/run_scanner.py --name sbom --output-dir scan-results --timeout 900 -- \
+            docker run --rm \
+              -v "$GITHUB_WORKSPACE/image-archive:/in:ro" \
+              -v "$GITHUB_WORKSPACE/scan-results:/out" \
+              "$SYFT_IMAGE" docker-archive:/in/image.tar \
+                -o cyclonedx-json=/out/sbom.cdx.json \
+                --quiet
+      - name: Sign image keylessly with pinned Cosign (GitHub OIDC)
+        if: ${{ inputs.sign }}
+        env:
+          IMAGE_REF: ${{ inputs.image-ref }}
+          IMAGE_DIGEST: ${{ inputs.image-digest }}
+        run: |
+          set -euo pipefail
+          docker run --rm \
+            -v "$HOME/.docker/config.json:/root/.docker/config.json:ro" \
+            -e ACTIONS_ID_TOKEN_REQUEST_URL \
+            -e ACTIONS_ID_TOKEN_REQUEST_TOKEN \
+            "$COSIGN_IMAGE" sign --yes "$IMAGE_REF@$IMAGE_DIGEST"
+      - name: Upload SBOM result
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: scan-sbom
+          path: scan-results/
+          if-no-files-found: error
+          retention-days: 7
+
+  gate:
+    needs: [secret, sast, sca, iac, container, sbom-sign]
+    if: ${{ always() && !cancelled() }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install uv (pinned action)
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.14.0"
+          enable-cache: false
+      - name: Install locked Python dependencies
+        run: uv sync --frozen
+      - name: Download scanner results
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        continue-on-error: true
+        with:
+          pattern: scan-*
+          path: scan-results
+          merge-multiple: true
+      - name: Evaluate policy gate with pinned OPA and Cosign
+        env:
+          POLICY_PATH: ${{ inputs.policy-path }}
+          IMAGE_REF: ${{ inputs.image-ref }}
+          IMAGE_DIGEST: ${{ inputs.image-digest }}
+        run: |
+          set -euo pipefail
+          args=(
+            evaluate
+            --policy "$POLICY_PATH"
+            --results-dir scan-results
+            --output-dir reports
+            --opa-image "$OPA_IMAGE"
+            --cosign-image "$COSIGN_IMAGE"
+          )
+          if [[ -n "$IMAGE_REF" && -n "$IMAGE_DIGEST" ]]; then
+            args+=(--image-ref "$IMAGE_REF" --image-digest "$IMAGE_DIGEST")
+          fi
+          set +e
+          uv run --frozen python -m devsecops_gate.cli "${args[@]}"
+          code=$?
+          set -e
+          exit "$code"
+      - name: Upload summary report
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ inputs.report-artifact-name }}
+          path: reports/
+          if-no-files-found: error
+          retention-days: 14
+
+  report:
+    needs: [gate]
+    if: ${{ always() && !cancelled() }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Download summary report
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.report-artifact-name }}
+          path: reports
+      - name: Publish summary to the workflow step summary
+        run: cat reports/security-summary.md >> "$GITHUB_STEP_SUMMARY"

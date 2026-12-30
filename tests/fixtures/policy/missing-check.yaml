@@ -1,0 +1,27 @@
+version: 1
+checks:
+  secret:
+    required: true
+    fail_on_severity: high
+  sast:
+    required: true
+    fail_on_severity: high
+  sca:
+    required: true
+    fail_on_severity: high
+  iac:
+    required: true
+    fail_on_severity: high
+supply_chain:
+  sbom_required: true
+  signature_required: true
+  allowed_issuer: https://token.actions.githubusercontent.com
+  allowed_identity_regexp: "^https://github\\.com/example/repo/\\.github/workflows/.+$"
+exceptions:
+  - id: EXC-TEST-001
+    check: sca
+    rule: CVE-2026-0001
+    path_prefix: examples/demo-app/
+    owner: security-team
+    reason: "upgrade tracked in ticket TEST-1"
+    expires: 2027-01-31

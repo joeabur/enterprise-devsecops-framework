@@ -1,0 +1,66 @@
+name: demo-security-pipeline
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image-ref: ${{ steps.meta.outputs.image-ref }}
+      image-digest: ${{ steps.build.outputs.digest }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Compute lowercase GHCR image reference
+        id: meta
+        env:
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          echo "image-ref=ghcr.io/${REPOSITORY,,}/demo-app" >> "$GITHUB_OUTPUT"
+      - name: Build and push demo image
+        id: build
+        env:
+          IMAGE_REF: ${{ steps.meta.outputs.image-ref }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$GITHUB_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          TAG="sha-${GITHUB_SHA}"
+          docker build --pull -f examples/demo-app/Dockerfile -t "${IMAGE_REF}:${TAG}" examples/demo-app
+          docker push "${IMAGE_REF}:${TAG}"
+          digest="$(docker inspect --format='{{index .RepoDigests 0}}' "${IMAGE_REF}:${TAG}" | awk -F@ '{print $2}')"
+          if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "unexpected image digest: $digest" >&2
+            exit 1
+          fi
+          echo "digest=${digest}" >> "$GITHUB_OUTPUT"
+
+  security:
+    needs: build
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    uses: ./.github/workflows/security-reusable.yml
+    with:
+      working-directory: examples/demo-app
+      iac-directory: examples
+      policy-path: policy/security-gates.yaml
+      semgrep-config: semgrep.yml
+      image-ref: ${{ needs.build.outputs.image-ref }}
+      image-digest: ${{ needs.build.outputs.image-digest }}
+      sign: true
+      report-artifact-name: security-summary

@@ -1,0 +1,9 @@
+{
+  "results": [],
+  "errors": [
+    {
+      "type": "Syntax error",
+      "path": "x.py"
+    }
+  ]
+}

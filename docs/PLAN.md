@@ -1,7 +1,7 @@
 # Plan — enterprise-devsecops-framework
 
-Status: **draft plan for review** (2026-12-29). Implementation not started.
-Last updated: 2026-12-29.
+Status: **approved** (2026-12-29). M0 complete; M1 (Prompt B) complete and verified locally; next is Prompt C (GitLab + policy).
+Last updated: 2026-12-30.
 
 ## 1. Problem and goal
 
@@ -257,33 +257,44 @@ for the operator:
 
 ## 10. Repo requirements checklist
 
-- [ ] README: problem, Mermaid architecture diagram, quick start, sample output
+- [x] README: problem, Mermaid architecture diagram, quick start, sample output
       (summary report), mocked vs real testing table, limitations.
-- [ ] `docs/THREAT_MODEL.md`: assets, trust boundaries, threats/abuse cases
+      (GitLab section follows in Prompt C; final polish in Prompt D.)
+- [x] `docs/THREAT_MODEL.md`: assets, trust boundaries, threats/abuse cases
       (leaked secrets in logs, compromised action/image, policy bypass,
       exception abuse/expiry, scanner crash false pass, unsigned image
       deploy, cache/artifact poisoning), mitigations, residual risks.
-- [ ] Dockerfile (demo/gate image, non-root, pinned base digest), `.dockerignore`.
-- [ ] CI workflows pinned to SHAs/digests; `.github/workflows/ci.yml` for this
+- [x] Dockerfile (demo/gate image, non-root, pinned base digest), `.dockerignore`.
+- [x] CI workflows pinned to SHAs/digests; `.github/workflows/ci.yml` for this
       repo's own unit tests/lint/type checks.
-- [ ] LICENSE (MIT), SECURITY.md, `.gitignore`.
-- [ ] `ci/tools.lock.yaml` + pin-check tests (passing digest/SHA fixture,
+- [x] LICENSE (MIT), SECURITY.md, `.gitignore`.
+- [x] `ci/tools.lock.yaml` + pin-check tests (passing digest/SHA fixture,
       failing mutable tag/unpinned action fixture).
-- [ ] Locked Python deps (`uv.lock`), ruff/mypy/pytest configured.
-- [ ] Tests: normalisers, policy schema/thresholds/expiry, OPA Rego unit tests,
+- [x] Locked Python deps (`uv.lock`), ruff/mypy/pytest configured.
+- [x] Tests: normalisers, policy schema/thresholds/expiry, OPA Rego unit tests,
       gate exit codes/fail-closed semantics, report content, pin checker,
-      demo app tests, Terraform plan/scan fixture.
+      demo app tests; Terraform plan/scan is a `ci.yml` job + local evidence
+      (no pytest fixture for `terraform plan`).
 - [ ] Docs: how to reuse the workflow from another repo, how to use the GitLab
       templates, how to add/expire exceptions, how to run locally, what was
       tested with mocks vs real GitHub CI/containers, and what was not run on a
       real GitLab runner.
+      (GitHub/local/exception docs done in README; GitLab section pending Prompt C.)
 
 ## 11. Milestones (to be updated after each build prompt)
 
-- [ ] **M0 — Plan** (this document; awaiting user corrections).
-- [ ] **M1 — Pipelines (Prompt B):** Python gate core + policy + normalisers +
+- [x] **M0 — Plan** (this document; decisions 1–5 approved 2026-12-29).
+- [x] **M1 — Pipelines (Prompt B):** Python gate core + policy + normalisers +
       OPA Rego/tests, reusable GitHub workflow + demo app, pin checker, fixtures
       and unit/integration tests; scanner crash fails gate; minimal permissions.
+      Evidence (2026-12-30): `ruff format --check`, `ruff check`, `mypy` clean;
+      `pytest tests/unit examples/demo-app -m "not integration"` → 120 passed;
+      `pytest tests/integration -m integration` → 12 passed (real pinned OPA,
+      Gitleaks, Semgrep, Trivy fs/config/image, Syft, demo image build);
+      `opa test /policy` → 22/22; `check-pins` clean; Terraform 1.17.3
+      `init`/`plan` with hashicorp/aws 6.75.0 → 5 to add, 0 changed, no apply;
+      root gate Dockerfile built, runs as uid 10001. Not yet run on
+      GitHub-hosted Actions, GHCR or a GitLab runner (Prompt D / NOT_ASSESSED).
 - [ ] **M2 — GitLab and policy (Prompt C):** equivalent GitLab templates, OPA
       policy tests end-to-end, one summary report; mark GitLab runner execution
       as not run.
@@ -291,29 +302,23 @@ for the operator:
       expected/actual results in `docs/PROOF.md`, README/threat model final,
       full verification evidence and commit/push approval request.
 
-## 12. Open risks / decisions needing confirmation
+## 12. Decisions approved 2026-12-29
 
-1. **Remote repository and CI runs:** GitHub CI evidence requires creating a
-   GitHub repo and pushing branches/workflows (actions minutes, GHCR packages).
-   I will ask before creating the remote or pushing anything. Is `joeabur` the
-   intended GitHub owner/name, and may I create a **public** repo for this when
-   we reach Prompt D?
-2. **Demo app dependency:** if the demo app uses no third-party runtime
-   dependency, the vulnerable-dependency proof branch needs one added on that
-   branch only; confirm that is acceptable (baseline stays clean).
-3. **Terraform plan:** plan-only check will run without cloud credentials and
-   without creating resources; because no provider is available offline by
-   default, `terraform init` downloads the pinned AWS provider. Is that
-   acceptable, or should IaC proof rely only on static Trivy config scanning
-   of the Terraform file (no provider download)?
-4. **GitLab verification:** no GitLab runner is installed. Default plan is to
-   deliver templates + local syntax/unit checks and mark real-run checks
-   `NOT_ASSESSED`; provide a runner/project only if you want real GitLab
-   evidence.
-5. **Signing scope:** baseline uses keyless Cosign on GitHub OIDC with GHCR.
-   If GHCR/OIDC is not available on the chosen plan/settings, fallback is a
-   locally generated key in CI secrets (documented, not committed); confirm
-   which you prefer.
+1. **Remote repository and CI runs (approved, with a fresh confirmation before
+   push):** create a public GitHub repo under `joeabur` and push
+   branches/workflows when Prompt D is reached; CI proof branches and GHCR
+   keyless signing need that. I will ask explicitly again before any push.
+2. **Demo app dependency (approved):** baseline has no third-party runtime
+   dependency; the vulnerable-dependency proof branch adds one on that branch
+   only.
+3. **Terraform plan (approved):** static Trivy config scanning plus a plan-only
+   check with a pinned provider downloaded during `terraform init`; no cloud
+   credentials and no apply.
+4. **GitLab (approved):** no runner installed; deliver templates plus local
+   validation and mark real-run checks `NOT_ASSESSED` unless the operator later
+   provides a runner/project.
+5. **Signing (approved):** baseline uses keyless Cosign on GitHub OIDC with
+   GHCR.
 
 ## 13. Acceptance criteria
 

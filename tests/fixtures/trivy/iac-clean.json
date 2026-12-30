@@ -1,0 +1,22 @@
+{
+  "SchemaVersion": 2,
+  "ArtifactType": "filesystem",
+  "Results": [
+    {
+      "Target": "terraform/main.tf",
+      "Class": "config",
+      "Type": "terraform",
+      "Misconfigurations": [
+        {
+          "ID": "AWS-0089",
+          "Severity": "LOW",
+          "Title": "S3 Bucket Logging",
+          "Message": "Bucket has logging disabled",
+          "CauseMetadata": {
+            "StartLine": 22
+          }
+        }
+      ]
+    }
+  ]
+}

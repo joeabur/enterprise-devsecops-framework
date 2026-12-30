@@ -1,0 +1,119 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+env:
+  TERRAFORM_IMAGE: hashicorp/terraform:1.17.3@sha256:6d6999dfef9c3b8c2e2b34bd13cd8c5f856b17565933d505c62add4893891a0f
+  OPA_IMAGE: openpolicyagent/opa:1.23.3@sha256:012b67c82077e3cefb3e461a619d76f02edc1ecac8bb6c5eb1488946ecf92b74
+
+jobs:
+  quality:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install uv (pinned action)
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.14.0"
+          enable-cache: false
+      - name: Install locked dependencies
+        run: uv sync --frozen
+      - name: Check formatting
+        run: uv run --frozen ruff format --check
+      - name: Lint
+        run: uv run --frozen ruff check
+      - name: Type check
+        run: uv run --frozen mypy
+      - name: Unit tests
+        run: uv run --frozen pytest tests/unit -m "not integration"
+      - name: Demo app tests
+        run: uv run --frozen pytest examples/demo-app
+
+  opa:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Run OPA policy unit tests in the pinned container
+        run: |
+          set -euo pipefail
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE/policies/opa:/policy:ro" \
+            "$OPA_IMAGE" test /policy
+
+  pins:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install uv (pinned action)
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.14.0"
+          enable-cache: false
+      - name: Check action SHAs and image digests
+        run: |
+          set -euo pipefail
+          uv sync --frozen
+          uv run --frozen python -m devsecops_gate.cli check-pins
+
+  terraform-plan:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Terraform init and plan only (mock credentials, no apply)
+        run: |
+          set -euo pipefail
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE:/src" \
+            -w /src/examples/terraform \
+            "$TERRAFORM_IMAGE" init -input=false -backend=false -no-color
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE:/src" \
+            -w /src/examples/terraform \
+            "$TERRAFORM_IMAGE" plan -input=false -refresh=false -lock=false -no-color
+
+  integration:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install uv (pinned action)
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.14.0"
+          enable-cache: false
+      - name: Run real pinned-tool integration tests
+        run: |
+          set -euo pipefail
+          uv sync --frozen
+          uv run --frozen pytest tests/integration -m integration

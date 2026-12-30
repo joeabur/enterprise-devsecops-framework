@@ -1,0 +1,16 @@
+.git
+.github
+.venv
+.mypy_cache
+.pytest_cache
+.ruff_cache
+.cache
+.scan-*
+scan-results*
+reports
+tests
+docs
+examples/terraform/.terraform
+**/__pycache__
+*.py[cod]
+.env

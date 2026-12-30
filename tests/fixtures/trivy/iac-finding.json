@@ -1,0 +1,22 @@
+{
+  "SchemaVersion": 2,
+  "ArtifactType": "filesystem",
+  "Results": [
+    {
+      "Target": "terraform/main.tf",
+      "Class": "config",
+      "Type": "terraform",
+      "Misconfigurations": [
+        {
+          "ID": "AWS-0086",
+          "Severity": "HIGH",
+          "Title": "S3 Access block should block public ACL",
+          "Message": "Bucket has public ACL",
+          "CauseMetadata": {
+            "StartLine": 8
+          }
+        }
+      ]
+    }
+  ]
+}
