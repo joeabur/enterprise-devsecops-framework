@@ -15,12 +15,8 @@ from devsecops_gate.models import CHECK_NAMES, SEVERITIES
 
 TOP_LEVEL_KEYS = {"version", "checks", "supply_chain", "exceptions"}
 CHECK_KEYS = {"required", "fail_on_severity"}
-SUPPLY_CHAIN_KEYS = {
-    "sbom_required",
-    "signature_required",
-    "allowed_issuer",
-    "allowed_identity_regexp",
-}
+SUPPLY_CHAIN_KEYS = {"sbom_required", "signature_required", "allowed_signers"}
+SIGNER_KEYS = {"issuer", "identity_regexp"}
 EXCEPTION_KEYS = {"id", "check", "rule", "path_prefix", "owner", "reason", "expires"}
 DATE_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
 
@@ -132,16 +128,22 @@ def validate_policy(raw: Any, *, today: dt.date | None = None) -> dict[str, Any]
     signature_required = _expect_bool(
         supply["signature_required"], "supply_chain.signature_required"
     )
-    issuer = _expect_string(supply["allowed_issuer"], "supply_chain.allowed_issuer")
-    if not issuer.startswith("https://"):
-        raise PolicyError("supply_chain.allowed_issuer must be an https:// URL")
-    identity = _expect_string(
-        supply["allowed_identity_regexp"], "supply_chain.allowed_identity_regexp"
-    )
-    try:
-        re.compile(identity)
-    except re.error as exc:
-        raise PolicyError(f"supply_chain.allowed_identity_regexp is not valid: {exc}") from exc
+    signers = supply["allowed_signers"]
+    if not isinstance(signers, list) or not signers:
+        raise PolicyError("supply_chain.allowed_signers must be a non-empty list")
+    normalised_signers: list[dict[str, str]] = []
+    for index, item in enumerate(signers):
+        where = f"supply_chain.allowed_signers[{index}]"
+        entry = _expect_keys(item, SIGNER_KEYS, where)
+        issuer = _expect_string(entry["issuer"], f"{where}.issuer")
+        if not issuer.startswith("https://"):
+            raise PolicyError(f"{where}.issuer must be an https:// URL")
+        identity = _expect_string(entry["identity_regexp"], f"{where}.identity_regexp")
+        try:
+            re.compile(identity)
+        except re.error as exc:
+            raise PolicyError(f"{where}.identity_regexp is not valid: {exc}") from exc
+        normalised_signers.append({"issuer": issuer, "identity_regexp": identity})
 
     exceptions = data["exceptions"]
     if not isinstance(exceptions, list):
@@ -178,8 +180,7 @@ def validate_policy(raw: Any, *, today: dt.date | None = None) -> dict[str, Any]
         "supply_chain": {
             "sbom_required": sbom_required,
             "signature_required": signature_required,
-            "allowed_issuer": issuer,
-            "allowed_identity_regexp": identity,
+            "allowed_signers": normalised_signers,
         },
         "exceptions": normalised_exceptions,
     }

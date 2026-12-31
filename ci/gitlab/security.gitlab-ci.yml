@@ -21,11 +21,13 @@
 #     extends: .security:secret
 #   ... (repeat for sast, sca, iac, container, sbom-sign, gate, report)
 #
-# Set SECURITY_IMAGE_REF and SECURITY_IMAGE_DIGEST to also run container/SBOM.
-# Signing is intentionally not attempted here: the baseline uses keyless
-# GitHub OIDC signing, and GitLab keyless signing/verification is NOT_ASSESSED.
-# The gate still verifies any provided image against the shared policy, so an
-# unsigned image fails closed.
+# Set SECURITY_IMAGE_REF and SECURITY_IMAGE_DIGEST to also run container/SBOM
+# and keyless Cosign signing. `.security:sbom-sign` requests a GitLab OIDC ID
+# token with audience `sigstore` (id_tokens -> SIGSTORE_ID_TOKEN); Cosign uses
+# it with the public Sigstore instance. The shared policy trusts both the
+# GitHub Actions and GitLab.com signers, so the gate verifies either. Signing
+# and verification have not yet run on a real GitLab runner (NOT_ASSESSED).
+# An unsigned or wrong-identity image still fails closed.
 
 variables:
   SECURITY_WORKDIR: "."
@@ -41,6 +43,7 @@ variables:
   SECURITY_SEMGREP_IMAGE: "semgrep/semgrep:1.190.0@sha256:7addb2e70ff1a67e571b3b5ace219c6148b3cb0ba533008a6e1cf5d6ef164402"
   SECURITY_TRIVY_IMAGE: "aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36"
   SECURITY_SYFT_IMAGE: "anchore/syft:v1.58.0@sha256:1be4f32a53fdf0e20751603b88a26853044648089a017cc5cad7f5778a9fda03"
+  SECURITY_COSIGN_IMAGE: "ghcr.io/sigstore/cosign/cosign:v3.1.7@sha256:14c59b6bf8c81a92558aef3628978860e0ca4997797cff8d1bb363d61266134d"
 
 .security:secret:
   stage: security-scan
@@ -203,14 +206,10 @@ variables:
     - |
       set -eu
       mkdir -p image-archive scan-results
-      case "$SECURITY_IMAGE_REF" in
-        ghcr.io/*)
-          if [ -n "${SECURITY_REGISTRY_PASSWORD:-}" ]; then
-            printf '%s' "$SECURITY_REGISTRY_PASSWORD" | \
-              docker login "$SECURITY_REGISTRY" -u "$SECURITY_REGISTRY_USER" --password-stdin
-          fi
-          ;;
-      esac
+      if [ -n "${SECURITY_REGISTRY_PASSWORD:-}" ]; then
+        printf '%s' "$SECURITY_REGISTRY_PASSWORD" | \
+          docker login "$SECURITY_REGISTRY" -u "$SECURITY_REGISTRY_USER" --password-stdin
+      fi
       docker pull "$SECURITY_IMAGE_REF@$SECURITY_IMAGE_DIGEST"
       docker save -o image-archive/image.tar "$SECURITY_IMAGE_REF@$SECURITY_IMAGE_DIGEST"
       sh scripts/run_scanner.sh container scan-results -- \
@@ -240,6 +239,9 @@ variables:
     entrypoint: [""]
   timeout: 30m
   allow_failure: false
+  id_tokens:
+    SIGSTORE_ID_TOKEN:
+      aud: sigstore
   rules:
     - if: '$SECURITY_IMAGE_REF && $SECURITY_IMAGE_DIGEST && $CI_PIPELINE_SOURCE == "merge_request_event"'
     - if: '$SECURITY_IMAGE_REF && $SECURITY_IMAGE_DIGEST && $CI_COMMIT_BRANCH'
@@ -248,14 +250,10 @@ variables:
     - |
       set -eu
       mkdir -p image-archive scan-results
-      case "$SECURITY_IMAGE_REF" in
-        ghcr.io/*)
-          if [ -n "${SECURITY_REGISTRY_PASSWORD:-}" ]; then
-            printf '%s' "$SECURITY_REGISTRY_PASSWORD" | \
-              docker login "$SECURITY_REGISTRY" -u "$SECURITY_REGISTRY_USER" --password-stdin
-          fi
-          ;;
-      esac
+      if [ -n "${SECURITY_REGISTRY_PASSWORD:-}" ]; then
+        printf '%s' "$SECURITY_REGISTRY_PASSWORD" | \
+          docker login "$SECURITY_REGISTRY" -u "$SECURITY_REGISTRY_USER" --password-stdin
+      fi
       docker pull "$SECURITY_IMAGE_REF@$SECURITY_IMAGE_DIGEST"
       docker save -o image-archive/image.tar "$SECURITY_IMAGE_REF@$SECURITY_IMAGE_DIGEST"
       sh scripts/run_scanner.sh sbom scan-results -- \
@@ -265,9 +263,20 @@ variables:
           "$SECURITY_SYFT_IMAGE" docker-archive:/in/image.tar \
             -o cyclonedx-json=/out/sbom.cdx.json \
             --quiet
-      # Signing: NOT_ASSESSED on GitLab. The baseline signs keylessly with
-      # GitHub OIDC (see .github/workflows/security-reusable.yml) and the
-      # shared policy trusts that issuer; GitLab OIDC signing is not wired.
+      # Keyless signing with the GitLab OIDC ID token (aud: sigstore) and the
+      # pinned Cosign image. Pass registry credentials explicitly because the
+      # Cosign image runs as uid 65532 and cannot read a root-owned config.
+      set -- sign --yes
+      if [ -n "${SECURITY_REGISTRY_USER:-}" ] && [ -n "${SECURITY_REGISTRY_PASSWORD:-}" ]; then
+        set -- "$@" \
+          --registry-username "$SECURITY_REGISTRY_USER" \
+          --registry-password "$SECURITY_REGISTRY_PASSWORD"
+      fi
+      docker run --rm \
+        -e SIGSTORE_ID_TOKEN \
+        -e COSIGN_YES=true \
+        "$SECURITY_COSIGN_IMAGE" "$@" \
+          "$SECURITY_IMAGE_REF@$SECURITY_IMAGE_DIGEST"
   artifacts:
     when: always
     expire_in: 7 days

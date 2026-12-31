@@ -14,8 +14,10 @@ is published as a CI artifact.
 > clean baseline passes; the four proof branches fail at the intended gate
 > check. Real results are in [`docs/PROOF.md`](docs/PROOF.md). `main` is
 > protected by the `protect-main` ruleset: changes require a PR and passing
-> `security / gate` plus repo CI checks. The GitLab templates are validated
-> locally; a real GitLab runner and GitLab OIDC signing remain
+> `security / gate` plus repo CI checks. The GitLab templates validate locally
+> and include GitLab OIDC (`id_tokens`, audience `sigstore`) keyless signing
+> with pinned Cosign; the shared policy trusts both GitHub Actions and
+> GitLab.com signers. A real GitLab runner run and real GitLab signing remain
 > **NOT_ASSESSED**; see [What was verified](#what-was-verified).
 
 ## Problem it solves
@@ -71,8 +73,8 @@ flowchart LR
   DEC -->|ERROR / NOT_ASSESSED| ERR[exit 2]
   DEC --> SUM[security-summary.json + .md<br/>CI artifact + step summary]
 
-  COS[Cosign keyless sign<br/>GitHub OIDC + GHCR] -.-> IMG
-  COS -->|verify with policy issuer + identity| NORM
+  COS[Cosign keyless sign<br/>GitHub OIDC or GitLab OIDC] -.-> IMG
+  COS -->|verify against every policy signer| NORM
 ```
 
 **Decision precedence:** `ERROR` > `NOT_ASSESSED` > `FAIL` > `PASS` > `SKIPPED`
@@ -131,8 +133,11 @@ checks:
 supply_chain:
   sbom_required: true
   signature_required: true
-  allowed_issuer: https://token.actions.githubusercontent.com
-  allowed_identity_regexp: "^https://github\\.com/joeabur/enterprise-devsecops-framework/\\.github/workflows/.+$"
+  allowed_signers:
+    - issuer: https://token.actions.githubusercontent.com
+      identity_regexp: "^https://github\\.com/joeabur/enterprise-devsecops-framework/\\.github/workflows/.+$"
+    - issuer: https://gitlab.com
+      identity_regexp: "^https://gitlab\\.com/joeabur/enterprise-devsecops-framework//\\.gitlab-ci\\.yml@refs/(heads|tags)/.+$"
 exceptions: []
 ```
 
@@ -147,9 +152,12 @@ scanner output to those levels:
 | Syft SBOM | must be CycloneDX JSON with `metadata.component.name` and at least one component |
 
 Policy validation fails closed: unknown top-level keys or check names, missing
-checks, invalid severities/URLs/regexes/booleans, duplicate YAML keys or
-duplicate exception ids, missing exception fields and non-date expiries all
-make the gate return `ERROR` before OPA is called.
+checks, invalid severities/URLs/regexes/booleans, an empty or malformed
+`allowed_signers` list, duplicate YAML keys or duplicate exception ids, missing
+exception fields and non-date expiries all make the gate return `ERROR` before
+OPA is called. The gate tries every allowed signer; only one verified signature
+is required, while a Cosign tool error, identity mismatch or unsigned image is
+never a pass.
 
 ### Exceptions
 
@@ -279,21 +287,34 @@ security:secret:
   `DEVSECOPS_GATE_COSIGN_BIN`), so the gate itself needs no Docker socket.
   `.security:gate` and `.security:report` use `when: always` so missing/failed
   scanner jobs still produce a fail-closed report instead of being skipped.
-- Container/SBOM jobs run only when both `SECURITY_IMAGE_REF` and
-  `SECURITY_IMAGE_DIGEST` are set. On private GHCR images set
-  `SECURITY_REGISTRY_USER`/`SECURITY_REGISTRY_PASSWORD`.
-- **Signing on GitLab is `NOT_ASSESSED`.** The baseline signs keylessly with
-  GitHub OIDC and the shared policy trusts
-  `https://token.actions.githubusercontent.com`, so `.security:sbom-sign`
-  generates the SBOM but does not sign. Supplying an image signed by that
-  trusted identity lets the GitLab gate verify it with the same policy;
-  GitLab OIDC/Fulcio signing was not wired or tested here.
+- Container/SBOM/signing jobs run only when both `SECURITY_IMAGE_REF` and
+  `SECURITY_IMAGE_DIGEST` are set. For a private registry set
+  `SECURITY_REGISTRY` plus `SECURITY_REGISTRY_USER`/`SECURITY_REGISTRY_PASSWORD`
+  (for the GitLab container registry, `registry.gitlab.com` and the
+  `CI_REGISTRY_*` credentials).
+- **GitLab OIDC signing is wired, but real execution remains
+  `NOT_ASSESSED`.** `.security:sbom-sign` requests a GitLab ID token
+  (`id_tokens: SIGSTORE_ID_TOKEN: {aud: sigstore}`) and runs the pinned Cosign
+  image with `cosign sign --yes` after the SBOM, passing registry credentials
+  explicitly when configured. The shared policy trusts both the GitHub Actions
+  issuer and `https://gitlab.com`; the GitLab identity regexp currently scopes
+  to the GitLab.com project path `joeabur/enterprise-devsecops-framework`
+  (`https://gitlab.com/<project>//.gitlab-ci.yml@refs/heads|tags/...`). If the
+  project is imported under another path, update
+  `supply_chain.allowed_signers` before signing. This path targets GitLab.com
+  with the public Sigstore instance; self-managed GitLab would need its own
+  Sigstore/identity configuration. GitLab does not allow Sigstore `id_tokens`
+  in CI configs included from another project, so include this template
+  locally (as the root `.gitlab-ci.yml` does) or copy it into the project. The
+  GitLab gate uses the same policy to verify either a GitHub-signed or
+  GitLab-signed image; a real GitLab pipeline/signing run has not been observed
+  yet.
 - **Runner requirement:** a runner with Docker access (shell executor, or
   Docker executor with `/var/run/docker.sock` and the build directory visible
   at the same path to the host daemon). Docker-in-Docker shared SaaS runners
   without a shared build path are not supported.
 - The repo's root `.gitlab-ci.yml` demonstrates the include with the demo app
-  paths. It has no GitLab image build/sign job, so without image variables the
+  paths. It has no GitLab image build job, so without image variables the
   container check is missing (`ERROR`) and signature is `NOT_ASSESSED`; the
   gate exits 2 by design until an allowed signed image is supplied.
 
@@ -426,7 +447,8 @@ the scanner's exit detail.
 | Real OPA decisions, thresholds, exceptions, expired exceptions, supply chain | `tests/integration/test_real_opa.py` using the pinned OPA container |
 | Real scanners on the demo app (Gitleaks, Semgrep, Trivy fs/config/image, Syft) + Dockerfile build + real OPA gate | `test_real_scanners_and_real_opa_end_to_end` (Docker required) |
 | Self-contained gate image (baked OPA/Cosign/Syft binaries, local OPA eval) | `test_gate_image_runs_self_contained_with_baked_binaries` (Docker required) |
-| GitLab templates | YAML/schema/pin checks, `sh -n` on every script, root include wiring (`tests/unit/test_gitlab_templates.py`); **not run on a real GitLab runner** |
+| GitLab templates | YAML/schema/pin checks, `sh -n` on every script, root include wiring, `id_tokens`/Cosign signing wiring (`tests/unit/test_gitlab_templates.py`); **not run on a real GitLab runner** |
+| Multi-signer signature policy | `allowed_signers` validation tests, gate tests for GitHub-signed, GitLab-signed, wrong-identity and unsigned images, and real-OPA integration tests; **GitLab-signed verification has not run against a real GitLab-signed image** |
 | Terraform | `terraform init`/`plan` with pinned Terraform container and hashicorp/aws 6.75.0, mock credentials: plan 5 to add, no apply, no cloud calls |
 | Pin enforcement | `devsecops-gate check-pins` over workflows, Dockerfiles and `ci/tools.lock.yaml` |
 | Gate image | root `Dockerfile` built locally; runs as uid 10001 and prints `--help` |
@@ -436,17 +458,19 @@ the scanner's exit detail.
 | Main branch ruleset | `protect-main` (ID `30873787`, [`docs/runbooks/main-ruleset.json`](docs/runbooks/main-ruleset.json)): PR required with strict up-to-date `security / gate`, `quality`, `pins`, `opa`, `integration` and `terraform-plan` checks, no bypass actors, deletion/force-push blocked; direct pushes to `main` are rejected |
 | Terraform config scan on proof branch | `proof/public-storage` run 52704935769: Trivy config HIGH violations AWS-0086/0087/0091/0092/0093; no apply, no cloud credentials |
 | GitLab runner pipeline | **NOT_ASSESSED** — templates and gate image validated locally; no GitLab runner/project was provided |
-| GitLab OIDC/Fulcio signing | **NOT_ASSESSED** — not wired; baseline signing is GitHub OIDC keyless |
+| GitLab OIDC/Fulcio signing | **Wired, real run NOT_ASSESSED** — `id_tokens` + pinned Cosign signing and policy trust for `https://gitlab.com` are implemented and locally tested; no GitLab runner/project was available to observe a real signed run |
 
 ## Limitations and security notes
 
 - The gate enforces that scanners ran and produced well-formed output against
   one policy; it does not prove a scanner's rules are complete.
-- GitLab signing/verification against GitLab OIDC is not wired; see the GitLab
-  section. GitLab runner compatibility (Docker access, shared build path) is
-  documented but untested on a real runner.
-- The Cosign policy allows any workflow under the repository by regexp;
-  narrow `allowed_identity_regexp` to specific workflow files for production.
+- GitLab OIDC signing is wired but not exercised on a real GitLab runner; see
+  the GitLab section. GitLab runner compatibility (Docker access, shared build
+  path) is documented but untested on a real runner.
+- The Cosign policy allows any workflow under the repository by regexp and any
+  branch/tag pipeline in the expected GitLab project by regexp; narrow
+  `allowed_signers[].identity_regexp` to specific workflow files or refs for
+  production.
 - `gate` intentionally downloads scanner artifacts with
   `continue-on-error: true` only so missing artifacts are reported as
   `ERROR` (status missing) instead of the gate being skipped. No scanner or
@@ -464,7 +488,8 @@ the scanner's exit detail.
   detected by the pinned Trivy DB on a branch-local dependency; no real
   credentials, accounts or employer data are used. See
   [`docs/PROOF.md`](docs/PROOF.md) for actual CI results and remaining
-  `NOT_ASSESSED` items (GitLab runner, GitLab OIDC signing). A repository owner
+  `NOT_ASSESSED` items (real GitLab runner execution and real GitLab signing).
+  A repository owner
   can still change the ruleset itself; the gate cannot protect itself from an
   owner who edits policy and branch protection together.
 

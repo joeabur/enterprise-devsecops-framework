@@ -18,6 +18,9 @@ checks:
 supply_chain:
   sbom_required: true
   signature_required: true
-  allowed_issuer: https://token.actions.githubusercontent.com
-  allowed_identity_regexp: "^https://github\\.com/joeabur/enterprise-devsecops-framework/\\.github/workflows/.+$"
+  allowed_signers:
+    - issuer: https://token.actions.githubusercontent.com
+      identity_regexp: "^https://github\\.com/joeabur/enterprise-devsecops-framework/\\.github/workflows/.+$"
+    - issuer: https://gitlab.com
+      identity_regexp: "^https://gitlab\\.com/joeabur/enterprise-devsecops-framework//\\.gitlab-ci\\.yml@refs/(heads|tags)/.+$"
 exceptions: []

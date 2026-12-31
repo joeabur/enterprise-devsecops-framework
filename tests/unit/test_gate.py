@@ -69,11 +69,13 @@ class FakeRunner:
         opa_rc: int = 0,
         opa_stdout: str | None = None,
         cosign: CommandResult | None = None,
+        cosign_by_issuer: dict[str, CommandResult] | None = None,
     ) -> None:
         self.opa_value = opa_value if opa_value is not None else opa_decision()
         self.opa_rc = opa_rc
         self.opa_stdout = opa_stdout
         self.cosign = cosign
+        self.cosign_by_issuer = cosign_by_issuer
         self.calls: list[tuple[list[str], str | None]] = []
 
     def run(
@@ -81,6 +83,11 @@ class FakeRunner:
     ) -> CommandResult:
         self.calls.append((argv, input_text))
         if "verify" in argv:
+            if self.cosign_by_issuer is not None:
+                issuer = argv[argv.index("--certificate-oidc-issuer") + 1]
+                if issuer in self.cosign_by_issuer:
+                    return self.cosign_by_issuer[issuer]
+                raise AssertionError(f"unexpected issuer {issuer}")
             if self.cosign is not None:
                 return self.cosign
             return CommandResult(
@@ -253,6 +260,58 @@ def test_unsigned_image_is_classified_unsigned_and_sent_to_opa(tmp_path: Path) -
     assert f"ghcr.io/example/repo/demo-app@{FULL_DIGEST}" in argv
     assert "--certificate-oidc-issuer" in argv
     assert "--certificate-identity-regexp" in argv
+
+
+def test_gitlab_signed_image_verifies_after_github_identity_mismatch(tmp_path: Path) -> None:
+    runner = FakeRunner(
+        opa_value=opa_decision("PASS"),
+        cosign_by_issuer={
+            "https://token.actions.githubusercontent.com": CommandResult(
+                1,
+                "",
+                "Error: no matching signatures: none of the expected identities matched "
+                "what was in the certificate, got subjects [https://gitlab.com/example]",
+            ),
+            "https://gitlab.com": CommandResult(0, '[{"critical": {}}]', ""),
+        },
+    )
+    evaluation = evaluate_gate(
+        options(tmp_path, runner, policy=ROOT / "policy" / "security-gates.yaml")
+    )
+    payload = opa_payload(runner)
+    assert payload["supply_chain"]["signature"]["status"] == "verified"
+    assert evaluation.decision.value == "PASS"
+    issuers = [
+        argv[argv.index("--certificate-oidc-issuer") + 1]
+        for argv, _ in runner.calls
+        if "verify" in argv
+    ]
+    assert issuers == ["https://token.actions.githubusercontent.com", "https://gitlab.com"]
+    assert "https://gitlab.com" in payload["supply_chain"]["signature"]["detail"]
+
+
+def test_wrong_identity_for_all_signers_is_invalid_not_pass(tmp_path: Path) -> None:
+    mismatch = CommandResult(
+        1,
+        "",
+        "Error: no matching signatures: none of the expected identities matched "
+        "what was in the certificate, got subjects [https://evil.example]",
+    )
+    runner = FakeRunner(
+        opa_value=opa_decision("FAIL"),
+        cosign_by_issuer={
+            "https://token.actions.githubusercontent.com": mismatch,
+            "https://gitlab.com": mismatch,
+        },
+    )
+    evaluation = evaluate_gate(
+        options(tmp_path, runner, policy=ROOT / "policy" / "security-gates.yaml")
+    )
+    payload = opa_payload(runner)
+    assert payload["supply_chain"]["signature"]["status"] == "invalid"
+    assert evaluation.decision.value == "FAIL"
+    verify_calls = [argv for argv, _ in runner.calls if "verify" in argv]
+    assert len(verify_calls) == 2
 
 
 def test_cosign_tool_error_and_malformed_output_are_errors(tmp_path: Path) -> None:

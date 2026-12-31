@@ -111,41 +111,7 @@ def run_opa(
     return value
 
 
-def verify_image(
-    runner: CommandRunner,
-    *,
-    cosign_image: str,
-    image: str,
-    issuer: str,
-    identity_regexp: str,
-    timeout: int = 180,
-    cosign_bin: Path | None = None,
-) -> dict[str, str]:
-    """Verify a keyless Cosign signature and classify the outcome."""
-    if cosign_bin is not None:
-        argv = [
-            str(cosign_bin),
-            "verify",
-            image,
-            "--certificate-oidc-issuer",
-            issuer,
-            "--certificate-identity-regexp",
-            identity_regexp,
-        ]
-    else:
-        argv = [
-            "docker",
-            "run",
-            "--rm",
-            cosign_image,
-            "verify",
-            image,
-            "--certificate-oidc-issuer",
-            issuer,
-            "--certificate-identity-regexp",
-            identity_regexp,
-        ]
-    result = runner.run(argv, timeout=timeout)
+def _classify_cosign(result: CommandResult) -> dict[str, str]:
     if result.returncode == 0:
         try:
             payloads = json.loads(result.stdout)
@@ -158,6 +124,11 @@ def verify_image(
             "detail": f"{len(payloads)} signature verification payload(s)",
         }
     combined = f"{result.stdout}\n{result.stderr}".lower()
+    if "none of the expected identities matched" in combined:
+        return {
+            "status": "invalid",
+            "detail": _tail(result.stderr or result.stdout),
+        }
     if "no signatures" in combined or "no matching signatures" in combined:
         return {"status": "unsigned", "detail": _tail(result.stderr or result.stdout)}
     detail = _tail(result.stderr or result.stdout)
@@ -165,3 +136,64 @@ def verify_image(
         "status": "error",
         "detail": f"cosign verify failed (exit {result.returncode}): {detail}",
     }
+
+
+def verify_image(
+    runner: CommandRunner,
+    *,
+    cosign_image: str,
+    image: str,
+    signers: list[dict[str, str]],
+    timeout: int = 180,
+    cosign_bin: Path | None = None,
+) -> dict[str, str]:
+    """Verify a keyless Cosign signature against every allowed signer.
+
+    Each policy signer pins an OIDC issuer and certificate identity regexp.
+    Verification succeeds only if one signer verifies; a tool/parse error for
+    any signer produces ``error`` (unless another signer already verified).
+    An identity mismatch is ``invalid`` and an unsigned image is ``unsigned``.
+    """
+    if not signers:
+        return {"status": "error", "detail": "no allowed signers configured"}
+    outcomes: list[tuple[str, dict[str, str]]] = []
+    for signer in signers:
+        issuer = signer["issuer"]
+        identity_regexp = signer["identity_regexp"]
+        if cosign_bin is not None:
+            argv = [
+                str(cosign_bin),
+                "verify",
+                image,
+                "--certificate-oidc-issuer",
+                issuer,
+                "--certificate-identity-regexp",
+                identity_regexp,
+            ]
+        else:
+            argv = [
+                "docker",
+                "run",
+                "--rm",
+                cosign_image,
+                "verify",
+                image,
+                "--certificate-oidc-issuer",
+                issuer,
+                "--certificate-identity-regexp",
+                identity_regexp,
+            ]
+        outcome = _classify_cosign(runner.run(argv, timeout=timeout))
+        if outcome["status"] == "verified":
+            return {**outcome, "detail": f"{issuer}: {outcome['detail']}"}
+        outcomes.append((issuer, outcome))
+    errors = [(issuer, item) for issuer, item in outcomes if item["status"] == "error"]
+    if errors:
+        detail = "; ".join(f"{issuer}: {item['detail']}" for issuer, item in errors)
+        return {"status": "error", "detail": _tail(detail)}
+    invalid = [(issuer, item) for issuer, item in outcomes if item["status"] == "invalid"]
+    if invalid:
+        detail = "; ".join(f"{issuer}: {item['detail']}" for issuer, item in invalid)
+        return {"status": "invalid", "detail": _tail(detail)}
+    detail = "; ".join(f"{issuer}: {item['detail']}" for issuer, item in outcomes)
+    return {"status": "unsigned", "detail": _tail(detail)}

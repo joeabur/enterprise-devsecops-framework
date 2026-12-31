@@ -18,6 +18,7 @@ checks:
 supply_chain:
   sbom_required: true
   signature_required: false
-  allowed_issuer: https://token.actions.githubusercontent.com
-  allowed_identity_regexp: "^https://github\\.com/example/repo/\\.github/workflows/.+$"
+  allowed_signers:
+    - issuer: https://token.actions.githubusercontent.com
+      identity_regexp: "^https://github\\.com/example/repo/\\.github/workflows/.+$"
 exceptions: []

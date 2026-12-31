@@ -26,8 +26,16 @@ base_policy := {
 	"supply_chain": {
 		"sbom_required": true,
 		"signature_required": true,
-		"allowed_issuer": "https://token.actions.githubusercontent.com",
-		"allowed_identity_regexp": "^https://github\\.com/example/repo/.*$",
+		"allowed_signers": [
+			{
+				"issuer": "https://token.actions.githubusercontent.com",
+				"identity_regexp": "^https://github\\.com/example/repo/.*$",
+			},
+			{
+				"issuer": "https://gitlab.com",
+				"identity_regexp": "^https://gitlab\\.com/example/repo//\\.gitlab-ci\\.yml@refs/(heads|tags)/.+$",
+			},
+		],
 	},
 	"exceptions": [],
 }
@@ -242,6 +250,48 @@ test_signature_tool_error_is_error if {
 	out := gate.decision with input as compose(base_policy, ok_checks, [], supply)
 	out.decision == "ERROR"
 	out.supply_chain.signature.reason == "signature_verification_error"
+}
+
+test_wrong_identity_signature_is_invalid if {
+	supply := object.union(default_supply, {"signature": {"status": "invalid"}})
+	out := gate.decision with input as compose(base_policy, ok_checks, [], supply)
+	out.decision == "FAIL"
+	out.supply_chain.signature.decision == "FAIL"
+	out.supply_chain.signature.reason == "signature_invalid"
+}
+
+test_null_signers_is_malformed_policy if {
+	bad_policy := object.union(base_policy, {
+		"supply_chain": {
+			"sbom_required": true,
+			"signature_required": true,
+			"allowed_signers": null,
+		},
+	})
+	out := gate.decision with input as compose(bad_policy, ok_checks, [], default_supply)
+	out.decision == "ERROR"
+	out.supply_chain.signature.decision == "ERROR"
+	out.supply_chain.signature.reason == "malformed_policy"
+}
+
+test_empty_signers_is_malformed_policy if {
+	bad_policy := object.union(base_policy, {
+		"supply_chain": object.union(base_policy.supply_chain, {"allowed_signers": []}),
+	})
+	out := gate.decision with input as compose(bad_policy, ok_checks, [], default_supply)
+	out.decision == "ERROR"
+	out.supply_chain.signature.reason == "malformed_policy"
+}
+
+test_non_https_signer_issuer_is_malformed_policy if {
+	bad_policy := object.union(base_policy, {
+		"supply_chain": object.union(base_policy.supply_chain, {
+			"allowed_signers": [{"issuer": "http://gitlab.com", "identity_regexp": "^x$"}],
+		}),
+	})
+	out := gate.decision with input as compose(bad_policy, ok_checks, [], default_supply)
+	out.decision == "ERROR"
+	out.supply_chain.signature.reason == "malformed_policy"
 }
 
 test_error_takes_precedence_over_fail if {

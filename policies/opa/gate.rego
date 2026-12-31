@@ -213,10 +213,28 @@ sbom_result := {"decision": "ERROR", "reason": "malformed_policy"} if {
 	not object.get(sbom_in, "component_count", 0) > 0
 } else := {"decision": "PASS", "reason": "ok"}
 
+valid_signer(signer) if {
+	is_object(signer)
+	is_string(object.get(signer, "issuer", null))
+	startswith(signer.issuer, "https://")
+	is_string(object.get(signer, "identity_regexp", null))
+	signer.identity_regexp != ""
+}
+
+valid_signers(policy) if {
+	is_array(object.get(policy, "allowed_signers", null))
+	count(policy.allowed_signers) > 0
+	every signer in policy.allowed_signers {
+		valid_signer(signer)
+	}
+}
+
 signature_result := {"decision": "ERROR", "reason": "malformed_policy"} if {
 	not is_boolean(object.get(sc_policy, "signature_required", null))
 } else := {"decision": "SKIPPED", "reason": "not_required"} if {
 	sc_policy.signature_required == false
+} else := {"decision": "ERROR", "reason": "malformed_policy"} if {
+	not valid_signers(sc_policy)
 } else := {"decision": "PASS", "reason": "verified"} if {
 	object.get(sig_in, "status", "missing") == "verified"
 } else := {"decision": "FAIL", "reason": "signature_missing"} if {

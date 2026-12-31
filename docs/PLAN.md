@@ -1,7 +1,36 @@
 # Plan — enterprise-devsecops-framework
 
-Status: **approved** (2026-12-29). M0–M3 (Prompts B–D) complete: local verification plus real GitHub Actions runs, GHCR pushes and Cosign keyless sign/verify; `main` protected by the `protect-main` ruleset. GitLab runner/signing remain `NOT_ASSESSED`.
-Last updated: 2026-12-30 (main branch ruleset enabled and documented).
+Status: **approved** (2026-12-29). M0–M3 (Prompts B–D) complete: local verification plus real GitHub Actions runs, GHCR pushes and Cosign keyless sign/verify; `main` protected by the `protect-main` ruleset. GitLab OIDC signing is wired and locally validated; real GitLab runner execution/signing remain `NOT_ASSESSED`.
+Last updated: 2026-12-31 (GitLab OIDC signing and multi-signer policy wired and validated locally).
+
+### Completed follow-up (approved 2026-12-30): wire GitLab OIDC signing + multi-signer policy
+
+1. Extend `policy/security-gates.yaml` and `src/devsecops_gate/policy.py` from
+   one issuer/identity pair to `supply_chain.allowed_signers` (list of
+   `{issuer, identity_regexp}`), listing GitHub Actions and GitLab.com
+   (`https://gitlab.com`, project `joeabur/enterprise-devsecops-framework`).
+   → verify: valid/invalid policy fixtures and unit tests; `opa test` covers
+   malformed signer policy.
+2. Make `verify_image` try each allowed signer and aggregate outcomes
+   fail-closed (verified only if one signer verifies; otherwise a tool error is
+   `error`, an identity mismatch is `invalid`, and no signatures is `unsigned`).
+   → verify: unit tests for GitHub-signed, GitLab-signed, unsigned, wrong
+   identity and tool outage; integration tests with real OPA.
+3. Add GitLab `id_tokens: SIGSTORE_ID_TOKEN: {aud: sigstore}` and pinned Cosign
+   keyless sign (with explicit registry credentials when provided) to
+   `.security:sbom-sign`; update root `.gitlab-ci.yml` comments.
+   → verify: GitLab template unit tests, `sh -n`, pin checker.
+4. Update README, PROOF, PLAN, THREAT_MODEL and GitLab comments. Real GitLab
+   pipeline execution stays **NOT_ASSESSED** (no runner/project available);
+   the GitLab signing path is wired and locally validated only.
+   → verify: ruff, mypy, unit/demo tests, integration tests, OPA tests,
+   `check-pins`, docs diff; then PR through the protected `main` flow.
+
+Local verification (2026-12-31): 143 unit/demo tests and 14 integration tests
+pass (including real OPA with a GitLab-signed image), OPA 26/26, `check-pins`,
+ruff format/check, mypy and `sh -n` on every GitLab script are clean. No live
+GitLab run was possible, so real GitLab execution/signing remains
+**NOT_ASSESSED**.
 
 ## 1. Problem and goal
 
@@ -87,7 +116,7 @@ checked against the pinned tool's `--help` or official docs.
 | IaC scan | Trivy config scan over Terraform/Dockerfile | JSON | Trivy severity + rule id |
 | Container scan | Trivy image scan | JSON | Trivy severity |
 | SBOM | Syft | CycloneDX JSON | Must exist, parse, and contain the scanned image/components |
-| Signing / verification | Cosign keyless on GitHub OIDC; pinned Cosign for verification | Cosign verify JSON / exit status | Signature required; allowed issuer and certificate identity from policy |
+| Signing / verification | Cosign keyless on GitHub Actions OIDC or GitLab CI OIDC; pinned Cosign for verification | Cosign verify JSON / exit status | Signature required; every policy `allowed_signers` issuer + certificate identity is checked |
 | Policy gate | OPA (`opa eval`, `opa test`) | JSON decisions | Rego enforces thresholds and unexpired exceptions |
 
 Notes / constraints to verify at build time, not assume:
@@ -98,11 +127,12 @@ Notes / constraints to verify at build time, not assume:
   (`https://token.actions.githubusercontent.com`) and certificate identity to
   the demo workflow/repository.
 - GitLab templates use the same pinned tool images and the shared Python gate.
-  GitLab OIDC ID tokens (`id_tokens`) will be wired to Cosign keyless signing
-  only after checking current Cosign/GitLab documentation; if that cannot be
-  verified locally, the template marks signing/verification as
-  **NOT_ASSESSED on GitLab** and documents a key-based or external signing
-  option rather than pretending it ran.
+  Following current GitLab/Cosign docs, `.security:sbom-sign` requests an OIDC
+  ID token (`id_tokens: SIGSTORE_ID_TOKEN: {aud: sigstore}`) and signs with the
+  pinned Cosign image; the shared policy trusts both GitHub Actions and
+  GitLab.com (`https://gitlab.com`, project path scoped). Real GitLab
+  runner/signing execution remains **NOT_ASSESSED** until a runner and project
+  are provided.
 - Local Docker currently exists; `opa`, `cosign`, `syft` and `gitlab-runner`
   are not installed on this machine, so local runs use digest-pinned
   containers. `gitlab-runner` will not be installed without asking.
@@ -136,8 +166,11 @@ checks:
 supply_chain:
   sbom_required: true
   signature_required: true
-  allowed_issuer: https://token.actions.githubusercontent.com
-  allowed_identity_regexp: "^https://github\\.com/<owner>/<repo>/\\.github/workflows/.+$"
+  allowed_signers:
+    - issuer: https://token.actions.githubusercontent.com
+      identity_regexp: "^https://github\\.com/<owner>/<repo>/\\.github/workflows/.+$"
+    - issuer: https://gitlab.com
+      identity_regexp: "^https://gitlab\\.com/<group>/<repo>//\\.gitlab-ci\\.yml@refs/(heads|tags)/.+$"
 exceptions:
   - id: EXC-2026-001
     check: sca
@@ -313,7 +346,8 @@ for the operator:
       → 13 passed (incl. self-contained gate image PASS with baked OPA);
       `opa test /policy` → 22/22; `check-pins` clean. GitLab pipeline run is
       **NOT_ASSESSED**: no GitLab runner/project was provided; signing on
-      GitLab is documented as not wired (GitHub OIDC baseline).
+      GitLab was initially documented as not wired (later wired in the
+      approved follow-up below).
 - [x] **M3 — Prove it (Prompt D):** proof branches, push commands, real CI
       expected/actual results in `docs/PROOF.md`, README/threat model final,
       full verification evidence and commit/push approval request.

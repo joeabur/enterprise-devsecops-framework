@@ -64,7 +64,25 @@ def test_template_variables_pin_scanner_images_and_match_lock() -> None:
     assert variables["SECURITY_SEMGREP_IMAGE"] == images["semgrep"]["ref"]
     assert variables["SECURITY_TRIVY_IMAGE"] == images["trivy"]["ref"]
     assert variables["SECURITY_SYFT_IMAGE"] == images["syft"]["ref"]
+    assert variables["SECURITY_COSIGN_IMAGE"] == images["cosign"]["ref"]
     assert check_pins(ROOT, ROOT / "ci" / "tools.lock.yaml") == []
+
+
+def test_gitlab_sbom_sign_uses_gitlab_oidc_token_and_pinned_cosign() -> None:
+    template = _load(TEMPLATE)
+    job = template[".security:sbom-sign"]
+    assert job["id_tokens"] == {"SIGSTORE_ID_TOKEN": {"aud": "sigstore"}}
+    script = "\n".join(job["script"])
+    assert '"$SECURITY_COSIGN_IMAGE" "$@"' in script
+    assert "set -- sign --yes" in script
+    assert "-e SIGSTORE_ID_TOKEN" in script
+    assert "-e COSIGN_YES=true" in script
+    assert "--registry-username" in script
+    assert "--registry-password" in script
+    assert "docker login" in script
+    for name in HIDDEN_JOBS:
+        if name != ".security:sbom-sign":
+            assert "id_tokens" not in template[name], name
 
 
 def test_template_has_no_allow_failure_true_or_continue_on_error() -> None:
