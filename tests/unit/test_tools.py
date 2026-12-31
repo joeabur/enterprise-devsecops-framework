@@ -53,8 +53,12 @@ def test_cosign_local_binary_argv_pins_issuer_and_identity(tmp_path: Path) -> No
         runner,
         cosign_image="unused-image",
         image="ghcr.io/example/app@sha256:" + "a" * 64,
-        issuer="https://token.actions.githubusercontent.com",
-        identity_regexp="^https://github\\.com/example/.+$",
+        signers=[
+            {
+                "issuer": "https://token.actions.githubusercontent.com",
+                "identity_regexp": "^https://github\\.com/example/.+$",
+            }
+        ],
         cosign_bin=cosign_bin,
     )
     assert result["status"] == "verified"
@@ -74,8 +78,12 @@ def test_local_binary_missing_is_an_error_not_a_crash() -> None:
         runner,
         cosign_image="unused-image",
         image="ghcr.io/example/app@sha256:" + "a" * 64,
-        issuer="https://token.actions.githubusercontent.com",
-        identity_regexp="^https://github\\.com/example/.+$",
+        signers=[
+            {
+                "issuer": "https://token.actions.githubusercontent.com",
+                "identity_regexp": "^https://github\\.com/example/.+$",
+            }
+        ],
         cosign_bin=Path("/definitely/not/a/real/cosign"),
     )
     assert result["status"] == "error"

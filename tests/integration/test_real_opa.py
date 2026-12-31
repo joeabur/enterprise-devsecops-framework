@@ -36,17 +36,25 @@ CHECKS = {
 class RealOpaFakeCosignRunner:
     """Real Docker/OPA through SubprocessRunner; Cosign is a stub for gate tests."""
 
-    def __init__(self, cosign: CommandResult | None = None) -> None:
+    def __init__(
+        self,
+        cosign: CommandResult | None = None,
+        cosign_by_issuer: dict[str, CommandResult] | None = None,
+    ) -> None:
         self._real = SubprocessRunner()
         self._cosign = cosign or CommandResult(
             0, '[{"critical": {"type": "cosign container image signature"}}]', ""
         )
+        self._cosign_by_issuer = cosign_by_issuer
         self.opa_calls = 0
 
     def run(
         self, argv: list[str], *, input_text: str | None = None, timeout: int = 180
     ) -> CommandResult:
         if "verify" in argv:
+            if self._cosign_by_issuer is not None:
+                issuer = argv[argv.index("--certificate-oidc-issuer") + 1]
+                return self._cosign_by_issuer[issuer]
             return self._cosign
         self.opa_calls += 1
         return self._real.run(argv, input_text=input_text, timeout=timeout)
@@ -74,9 +82,10 @@ def make_options(
     fixtures: dict[str, str] | None = None,
     rcs: dict[str, int] | None = None,
     cosign: CommandResult | None = None,
+    cosign_by_issuer: dict[str, CommandResult] | None = None,
     today: dt.date = dt.date(2026, 12, 29),
 ) -> tuple[GateOptions, RealOpaFakeCosignRunner]:
-    runner = RealOpaFakeCosignRunner(cosign)
+    runner = RealOpaFakeCosignRunner(cosign, cosign_by_issuer)
     opts = GateOptions(
         policy_path=policy or (FIXTURE_POLICY / "valid.yaml"),
         results_dir=stage(tmp_path / "scan-results", fixtures=fixtures, rcs=rcs),
@@ -209,6 +218,31 @@ def test_real_opa_exception_does_not_match_other_rule_or_path(tmp_path: Path) ->
     )
     evaluation2 = evaluate_gate(opts2)
     assert evaluation2.decision.value == "FAIL"
+
+
+def test_real_opa_gitlab_signer_verifies_signed_image(tmp_path: Path) -> None:
+    mismatch = CommandResult(
+        1,
+        "",
+        "Error: no matching signatures: none of the expected identities matched "
+        "what was in the certificate",
+    )
+    opts, _ = make_options(
+        tmp_path,
+        policy=ROOT / "policy" / "security-gates.yaml",
+        cosign_by_issuer={
+            "https://token.actions.githubusercontent.com": mismatch,
+            "https://gitlab.com": CommandResult(
+                0, '[{"critical": {"type": "cosign container image signature"}}]', ""
+            ),
+        },
+    )
+    evaluation = evaluate_gate(opts)
+    assert evaluation.decision.value == "PASS", json.dumps(evaluation_summary(evaluation), indent=2)
+    signature = evaluation.supply_chain["signature"]
+    assert signature["decision"] == "PASS"
+    assert signature["reason"] == "verified"
+    assert "https://gitlab.com" in signature["detail"]
 
 
 def test_real_opa_unsigned_image_fails(tmp_path: Path) -> None:

@@ -103,8 +103,7 @@ def _signature_input(options: GateOptions, policy_data: dict[str, Any]) -> dict[
             options.runner,
             cosign_image=options.cosign_image,
             image=image,
-            issuer=supply["allowed_issuer"],
-            identity_regexp=supply["allowed_identity_regexp"],
+            signers=supply["allowed_signers"],
             timeout=options.timeout,
             cosign_bin=options.cosign_bin,
         )

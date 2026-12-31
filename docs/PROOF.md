@@ -132,8 +132,11 @@ together.
 - **GitLab runner execution** — the GitLab templates and self-contained gate
   image are validated locally, but no GitLab runner/project was provided; the
   real GitLab pipeline remains `NOT_ASSESSED`.
-- **GitLab OIDC/Fulcio signing** — not wired; documented as `NOT_ASSESSED` in
-  the README.
+- **GitLab OIDC/Fulcio signing** — the GitLab template now requests
+  `SIGSTORE_ID_TOKEN` (`aud: sigstore`), signs with the pinned Cosign image,
+  and the shared policy trusts the GitLab.com signer. This is covered by local
+  policy/gate/template unit tests and OPA tests, but no GitLab project/runner
+  signed an image; real GitLab execution remains `NOT_ASSESSED`.
 - **Pull-request event runs from forks** — proof evidence is from branch
   pushes; fork PRs do not get `packages: write`, so their image build fails
   rather than being silently skipped (documented in README limitations).

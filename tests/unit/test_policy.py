@@ -20,6 +20,9 @@ INVALID_FIXTURES = [
     "duplicate-yaml-key.yaml",
     "bad-issuer.yaml",
     "bad-regexp.yaml",
+    "bad-signers-empty.yaml",
+    "bad-signers-not-list.yaml",
+    "bad-signer-extra-key.yaml",
     "bad-bool.yaml",
     "missing-owner.yaml",
     "not-mapping.yaml",
@@ -33,6 +36,15 @@ def test_repository_policy_is_valid() -> None:
     assert set(policy.data["checks"]) == {"secret", "sast", "sca", "iac", "container"}
     assert all(check["required"] for check in policy.data["checks"].values())
     assert policy.data["supply_chain"]["signature_required"] is True
+    signers = policy.data["supply_chain"]["allowed_signers"]
+    assert [signer["issuer"] for signer in signers] == [
+        "https://token.actions.githubusercontent.com",
+        "https://gitlab.com",
+    ]
+    assert signers[1]["identity_regexp"] == (
+        "^https://gitlab\\.com/joeabur/enterprise-devsecops-framework//"
+        "\\.gitlab-ci\\.yml@refs/(heads|tags)/.+$"
+    )
     assert len(policy.sha256) == 64
 
 
@@ -50,6 +62,12 @@ def test_valid_fixture_loads_and_normalises_dates() -> None:
         }
     ]
     assert policy.data["supply_chain"]["sbom_required"] is True
+    assert policy.data["supply_chain"]["allowed_signers"] == [
+        {
+            "issuer": "https://token.actions.githubusercontent.com",
+            "identity_regexp": "^https://github\\.com/example/repo/\\.github/workflows/.+$",
+        }
+    ]
 
 
 def test_expired_exception_is_valid_policy_and_left_for_opa() -> None:

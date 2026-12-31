@@ -2,11 +2,12 @@
 # ci/gitlab/security.gitlab-ci.yml; the same policy, normalisers, OPA policy
 # and summary report are used as on GitHub.
 #
-# The demo has no GitLab image build/sign job: signing is GitHub OIDC keyless
-# in this baseline (decision 5), and GitLab signing is NOT_ASSESSED. Without an
-# image supplied through SECURITY_IMAGE_REF/SECURITY_IMAGE_DIGEST, the container
-# check is missing (ERROR) and the signature check is NOT_ASSESSED, so the gate
-# exits 2 by design until an allowed, signed image is provided via CI variables.
+# The demo has no GitLab image build job. When an image is supplied through
+# SECURITY_IMAGE_REF/SECURITY_IMAGE_DIGEST, `.security:sbom-sign` signs it
+# keylessly with the job's GitLab OIDC token (aud: sigstore) and the shared
+# policy accepts that GitLab signer. Without an image, the container check is
+# missing (ERROR) and the signature check is NOT_ASSESSED, so the gate exits 2
+# by design until an allowed, signed image is provided via CI variables.
 # The templates have NOT been run on a real GitLab runner; see README.
 
 include:
